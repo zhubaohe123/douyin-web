@@ -102,6 +102,14 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
             continue
             
         nickname = account["nickname"]
+        
+        # Short-circuit checking: if account's cookie status is not active, fail immediately and skip browser startup
+        if account.get("status") != "active":
+            db.update_publish_job(job_id, "failed", "登录 Cookies 已过期或失效")
+            db.add_task_log(task_id, f"❌ 账号【{nickname}】: 检测到数据库中 Cookies 已标记为失效，自动跳过发布！")
+            fail_count += 1
+            continue
+            
         db.update_publish_job(job_id, "running")
         db.add_task_log(task_id, f"🎬 【账号: {nickname}】发布任务已挂起，正在启动隔离浏览器...")
         
@@ -235,6 +243,37 @@ async def check_account_status(account_id: int):
             await context.close()
         if browser:
             await browser.close()
+
+@app.post("/api/accounts/check-status-all")
+async def check_all_accounts_status():
+    """
+    Checks the status of all registered accounts concurrently with a concurrency limit
+    to prevent overwhelming system resources.
+    """
+    accounts = db.get_accounts()
+    if not accounts:
+        return {"success": True, "results": [], "message": "账号池为空"}
+        
+    # We use a semaphore to limit concurrent Playwright launches (max 3 at a time)
+    sem = asyncio.Semaphore(3)
+    
+    async def check_single(acc):
+        async with sem:
+            try:
+                res = await check_account_status(acc["id"])
+                return {"id": acc["id"], "nickname": acc["nickname"], **res}
+            except Exception as e:
+                return {
+                    "id": acc["id"], 
+                    "nickname": acc["nickname"], 
+                    "status": "unknown", 
+                    "message": f"并发检测异常: {str(e)}"
+                }
+                
+    tasks = [check_single(acc) for acc in accounts]
+    results = await asyncio.gather(*tasks)
+    
+    return {"success": True, "results": results}
 
 @app.post("/api/accounts/update-proxy/{account_id}")
 async def update_proxy(account_id: int, proxy: ProxyConfig):

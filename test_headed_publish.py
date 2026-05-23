@@ -86,6 +86,7 @@ async def main():
         current_url = page.url
         if "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible():
             logger.error("❌ 该账号的 Cookies 已失效，请在 app.py 的控制台重新登录扫码！")
+            db.update_account_status(account_id, "expired")
             await browser.close()
             return
             
