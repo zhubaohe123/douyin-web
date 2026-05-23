@@ -1,0 +1,1467 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>抖音 Web 矩阵分发控制台 - Douyin Publisher</title>
+    <!-- Modern Premium Typography -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --bg-color: hsl(224, 25%, 8%);
+            --panel-bg: rgba(18, 22, 38, 0.55);
+            --border-color: rgba(255, 255, 255, 0.08);
+            --text-main: hsl(0, 0%, 96%);
+            --text-muted: hsl(220, 10%, 65%);
+            
+            --primary: hsl(346, 100%, 60%);       /* Neon Pink */
+            --secondary: hsl(182, 100%, 48%);     /* Neon Cyan */
+            --primary-glow: hsla(346, 100%, 60%, 0.35);
+            --secondary-glow: hsla(182, 100%, 48%, 0.3);
+            
+            --success: hsl(145, 80%, 45%);
+            --error: hsl(354, 85%, 55%);
+            --warning: hsl(42, 100%, 55%);
+            
+            --transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+        
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            overflow-x: hidden;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* Animated Ambient Background Gradients */
+        .ambient-glow {
+            position: fixed;
+            width: 50vw;
+            height: 50vw;
+            border-radius: 50%;
+            pointer-events: none;
+            z-index: 0;
+            filter: blur(140px);
+            opacity: 0.15;
+            animation: pulse 12s infinite alternate;
+        }
+        
+        .glow-1 {
+            top: -10vw;
+            left: -10vw;
+            background: var(--primary);
+        }
+        
+        .glow-2 {
+            bottom: -10vw;
+            right: -10vw;
+            background: var(--secondary);
+            animation-delay: 6s;
+        }
+        
+        @keyframes pulse {
+            0% { transform: scale(1) translate(0, 0); opacity: 0.12; }
+            100% { transform: scale(1.2) translate(8%, 8%); opacity: 0.2; }
+        }
+
+        /* Glassmorphism Header */
+        header {
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            background: rgba(18, 22, 38, 0.65);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border-bottom: 1px solid var(--border-color);
+            padding: 1.25rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .logo-section {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+        
+        .logo-badge {
+            background: linear-gradient(135deg, var(--primary), var(--secondary));
+            width: 2.25rem;
+            height: 2.25rem;
+            border-radius: 8px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            font-family: 'Outfit', sans-serif;
+            color: #000;
+            box-shadow: 0 0 15px rgba(255, 46, 99, 0.4);
+        }
+        
+        .logo-title {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.35rem;
+            font-weight: 600;
+            letter-spacing: 0.5px;
+            background: linear-gradient(to right, #fff, #b3c5ff);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        /* Layout Container */
+        .app-container {
+            flex: 1;
+            position: relative;
+            z-index: 1;
+            display: flex;
+            max-width: 1600px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 2rem;
+            gap: 2rem;
+        }
+
+        /* Navigation Sidebar */
+        aside {
+            width: 260px;
+            flex-shrink: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+        
+        .nav-btn {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-muted);
+            padding: 1rem 1.25rem;
+            border-radius: 12px;
+            text-align: left;
+            font-size: 0.95rem;
+            font-weight: 500;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            transition: var(--transition);
+        }
+        
+        .nav-btn:hover {
+            color: var(--text-main);
+            background: rgba(255, 255, 255, 0.03);
+            border-color: rgba(255, 255, 255, 0.05);
+        }
+        
+        .nav-btn.active {
+            color: #fff;
+            background: rgba(255, 46, 99, 0.08);
+            border-color: rgba(255, 46, 99, 0.2);
+            box-shadow: inset 0 0 10px rgba(255, 46, 99, 0.05);
+            font-weight: 600;
+        }
+
+        /* Main Workspace Panels */
+        main {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }
+        
+        .panel {
+            background: var(--panel-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--border-color);
+            border-radius: 18px;
+            padding: 2rem;
+            display: none;
+            animation: fadeIn 0.4s ease-out;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.25);
+        }
+        
+        .panel.active {
+            display: flex;
+            flex-direction: column;
+        }
+        
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        
+        .panel-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 2rem;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 1rem;
+        }
+        
+        .panel-title {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.5rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        
+        .panel-desc {
+            color: var(--text-muted);
+            font-size: 0.9rem;
+            margin-top: 0.25rem;
+        }
+
+        /* Glassmorphism Buttons */
+        .btn {
+            background: linear-gradient(135deg, var(--primary), #ff5e7e);
+            color: #fff;
+            border: none;
+            padding: 0.65rem 1.25rem;
+            border-radius: 10px;
+            font-weight: 600;
+            font-size: 0.9rem;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            transition: var(--transition);
+            box-shadow: 0 4px 15px rgba(255, 46, 99, 0.25);
+        }
+        
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(255, 46, 99, 0.4);
+            filter: brightness(1.1);
+        }
+        
+        .btn:active {
+            transform: translateY(0);
+        }
+        
+        .btn-secondary {
+            background: rgba(255, 255, 255, 0.06);
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+            box-shadow: none;
+        }
+        
+        .btn-secondary:hover {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: rgba(255, 255, 255, 0.2);
+            box-shadow: 0 4px 15px rgba(255, 255, 255, 0.05);
+            transform: translateY(-1px);
+        }
+
+        /* Accounts Grid & Cards */
+        .accounts-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 1.5rem;
+        }
+        
+        .account-card {
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border-color);
+            border-radius: 14px;
+            padding: 1.25rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+            position: relative;
+            transition: var(--transition);
+        }
+        
+        .account-card:hover {
+            border-color: rgba(255, 255, 255, 0.15);
+            transform: translateY(-3px);
+            background: rgba(255, 255, 255, 0.04);
+            box-shadow: 0 8px 25px rgba(0, 0, 0, 0.15);
+        }
+        
+        .account-card.selected {
+            border-color: var(--secondary);
+            box-shadow: 0 0 15px rgba(0, 243, 255, 0.15);
+            background: rgba(0, 243, 255, 0.02);
+        }
+        
+        .card-header {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+        
+        .avatar {
+            width: 3.25rem;
+            height: 3.25rem;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 2px solid var(--border-color);
+            background: rgba(255, 255, 255, 0.05);
+        }
+        
+        .account-details {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 0.2rem;
+            min-width: 0;
+        }
+        
+        .nickname {
+            font-weight: 600;
+            font-size: 1rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        
+        .badge {
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            padding: 0.2rem 0.5rem;
+            border-radius: 10px;
+            width: fit-content;
+            letter-spacing: 0.5px;
+        }
+        
+        .badge-active {
+            background: rgba(46, 213, 115, 0.12);
+            color: var(--success);
+        }
+        
+        .badge-expired {
+            background: rgba(255, 71, 87, 0.12);
+            color: var(--error);
+        }
+        
+        .card-body {
+            display: flex;
+            flex-direction: column;
+            gap: 0.4rem;
+            font-size: 0.82rem;
+            color: var(--text-muted);
+            border-top: 1px solid rgba(255, 255, 255, 0.04);
+            padding-top: 0.75rem;
+        }
+        
+        .card-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .card-action {
+            display: flex;
+            justify-content: flex-end;
+            gap: 0.5rem;
+            margin-top: 0.25rem;
+        }
+        
+        .icon-btn {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            padding: 0.4rem;
+            border-radius: 6px;
+            transition: var(--transition);
+        }
+        
+        .icon-btn:hover {
+            color: var(--error);
+            background: rgba(255, 71, 87, 0.1);
+        }
+
+        /* Interactive Add Account Popup Modal */
+        .modal {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(6, 9, 20, 0.75);
+            backdrop-filter: blur(12px);
+            z-index: 1000;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 1.5rem;
+        }
+        
+        .modal-card {
+            background: hsl(223, 22%, 12%);
+            border: 1px solid var(--border-color);
+            border-radius: 20px;
+            max-width: 480px;
+            width: 100%;
+            padding: 2rem;
+            position: relative;
+            box-shadow: 0 20px 50px rgba(0, 0, 0, 0.4);
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+            animation: modalSlide 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+        
+        @keyframes modalSlide {
+            from { opacity: 0; transform: scale(0.95) translateY(15px); }
+            to { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        
+        .modal-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .modal-close {
+            background: transparent;
+            border: none;
+            color: var(--text-muted);
+            cursor: pointer;
+            font-size: 1.5rem;
+            transition: var(--transition);
+        }
+        
+        .modal-close:hover {
+            color: var(--text-main);
+        }
+        
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+        
+        .input-label {
+            font-size: 0.85rem;
+            font-weight: 500;
+            color: var(--text-muted);
+        }
+        
+        .input-field {
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 0.75rem 1rem;
+            color: var(--text-main);
+            font-size: 0.9rem;
+            outline: none;
+            transition: var(--transition);
+        }
+        
+        .input-field:focus {
+            border-color: var(--secondary);
+            box-shadow: 0 0 10px var(--secondary-glow);
+            background: rgba(255, 255, 255, 0.06);
+        }
+
+        /* QR Code Container inside Modal */
+        .qr-placeholder {
+            border: 1px dashed var(--border-color);
+            background: rgba(0,0,0,0.15);
+            border-radius: 12px;
+            aspect-ratio: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            overflow: hidden;
+            padding: 1rem;
+            gap: 1rem;
+            text-align: center;
+        }
+        
+        .qr-image {
+            max-width: 240px;
+            max-height: 240px;
+            width: 100%;
+            border-radius: 8px;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.3);
+            display: none;
+        }
+        
+        .qr-status-msg {
+            font-size: 0.85rem;
+            font-weight: 500;
+            color: var(--secondary);
+            animation: pulseText 1.5s infinite alternate;
+        }
+        
+        @keyframes pulseText {
+            from { opacity: 0.6; }
+            to { opacity: 1; }
+        }
+        
+        .loading-spinner {
+            border: 3px solid rgba(255, 255, 255, 0.05);
+            border-radius: 50%;
+            border-top: 3px solid var(--primary);
+            width: 32px;
+            height: 32px;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        /* Bulk Video Publisher CSS */
+        .publish-form {
+            display: grid;
+            grid-template-columns: 1fr 340px;
+            gap: 2rem;
+        }
+        
+        .publish-main {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+        
+        .dropzone {
+            border: 2px dashed var(--border-color);
+            background: rgba(255, 255, 255, 0.01);
+            border-radius: 14px;
+            padding: 3rem 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: var(--transition);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1rem;
+        }
+        
+        .dropzone:hover {
+            border-color: var(--secondary);
+            background: rgba(0, 243, 255, 0.01);
+        }
+        
+        .dropzone-icon {
+            font-size: 2.5rem;
+            color: var(--text-muted);
+            transition: var(--transition);
+        }
+        
+        .dropzone:hover .dropzone-icon {
+            color: var(--secondary);
+            transform: scale(1.1);
+        }
+        
+        .dropzone-file-info {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.5rem;
+            color: var(--success);
+            font-weight: 500;
+        }
+        
+        .publish-sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+            border-left: 1px solid var(--border-color);
+            padding-left: 1.5rem;
+        }
+        
+        .sidebar-title {
+            font-weight: 600;
+            font-size: 0.95rem;
+            margin-bottom: 0.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        
+        .accounts-list-selection {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+            max-height: 400px;
+            overflow-y: auto;
+            padding-right: 0.25rem;
+        }
+        
+        /* Thin Scrollbars */
+        ::-webkit-scrollbar {
+            width: 5px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(255, 255, 255, 0.2);
+        }
+        
+        .select-acc-row {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            padding: 0.65rem;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            cursor: pointer;
+            transition: var(--transition);
+        }
+        
+        .select-acc-row:hover {
+            background: rgba(255, 255, 255, 0.04);
+            border-color: rgba(255, 255, 255, 0.15);
+        }
+        
+        .select-acc-row.active {
+            border-color: var(--secondary);
+            background: rgba(0, 243, 255, 0.03);
+        }
+        
+        .select-acc-row input[type="checkbox"] {
+            accent-color: var(--secondary);
+            width: 16px;
+            height: 16px;
+        }
+        
+        .mini-avatar {
+            width: 2rem;
+            height: 2rem;
+            border-radius: 50%;
+            object-fit: cover;
+            border: 1px solid var(--border-color);
+        }
+        
+        .mini-name {
+            font-weight: 500;
+            font-size: 0.85rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            flex: 1;
+        }
+
+        /* Tasks & Logs UI */
+        .tasks-list {
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        
+        .task-row {
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            overflow: hidden;
+            transition: var(--transition);
+        }
+        
+        .task-row:hover {
+            border-color: rgba(255, 255, 255, 0.12);
+        }
+        
+        .task-summary {
+            padding: 1.25rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+            user-select: none;
+        }
+        
+        .task-info {
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+        }
+        
+        .task-title {
+            font-weight: 600;
+            font-size: 0.98rem;
+        }
+        
+        .task-meta {
+            font-size: 0.8rem;
+            color: var(--text-muted);
+            display: flex;
+            gap: 1rem;
+        }
+        
+        .task-status-container {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+        }
+        
+        .task-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            padding: 0.25rem 0.65rem;
+            border-radius: 10px;
+        }
+        
+        .task-pending { background: rgba(255,255,255,0.06); color: var(--text-muted); }
+        .task-running { background: rgba(0, 243, 255, 0.12); color: var(--secondary); animation: pulseText 1.5s infinite alternate; }
+        .task-completed { background: rgba(46, 213, 115, 0.12); color: var(--success); }
+        .task-failed { background: rgba(255, 71, 87, 0.12); color: var(--error); }
+        
+        .log-drawer {
+            border-top: 1px solid var(--border-color);
+            background: rgba(0, 0, 0, 0.2);
+            padding: 1.25rem;
+            display: none;
+        }
+        
+        .log-terminal {
+            background: #070913;
+            border-radius: 8px;
+            padding: 1rem;
+            font-family: 'Courier New', Courier, monospace;
+            font-size: 0.85rem;
+            color: #d1d5db;
+            max-height: 250px;
+            overflow-y: auto;
+            line-height: 1.5;
+            white-space: pre-wrap;
+        }
+        
+        /* Empty states */
+        .empty-state {
+            text-align: center;
+            padding: 4rem 2rem;
+            color: var(--text-muted);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1rem;
+        }
+        
+        .empty-icon {
+            font-size: 3rem;
+            opacity: 0.3;
+        }
+    </style>
+</head>
+<body>
+    <div class="ambient-glow glow-1"></div>
+    <div class="ambient-glow glow-2"></div>
+    
+    <!-- Beautiful Glassmorphism Header -->
+    <header>
+        <div class="logo-section">
+            <div class="logo-badge">DY</div>
+            <div class="logo-title">矩阵分发控制台</div>
+        </div>
+        <div class="header-actions">
+            <button class="btn" onclick="openAddAccountModal()">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                添加账号
+            </button>
+        </div>
+    </header>
+    
+    <!-- Layout Container -->
+    <div class="app-container">
+        <!-- Sidebar -->
+        <aside>
+            <button class="nav-btn active" onclick="switchPanel('pool', this)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+                账号池管理
+            </button>
+            <button class="nav-btn" onclick="switchPanel('publish', this)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"></line><polygon points="22 2 15 22 11 13 2 9 22 2"></polygon></svg>
+                一键分发视频
+            </button>
+            <button class="nav-btn" onclick="switchPanel('logs', this)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                发布日志监控
+            </button>
+        </aside>
+        
+        <!-- Main Workspace -->
+        <main>
+            <!-- Panel 1: Account Pool -->
+            <div id="panel-pool" class="panel active">
+                <div class="panel-header">
+                    <div>
+                        <div class="panel-title">👥 抖音账号池</div>
+                        <div class="panel-desc">管理矩阵分发账号，配置专属代理 IP 并维持登录状态。</div>
+                    </div>
+                </div>
+                
+                <div id="accounts-container" class="accounts-grid">
+                    <!-- Loaded dynamically -->
+                </div>
+            </div>
+            
+            <!-- Panel 2: Bulk Video Publisher -->
+            <div id="panel-publish" class="panel">
+                <div class="panel-header">
+                    <div>
+                        <div class="panel-title">🚀 批量分发视频</div>
+                        <div class="panel-desc">统一配置发布文案、批量选择账号，后台挂载全自动排队发布任务。</div>
+                    </div>
+                </div>
+                
+                <form id="publish-form" class="publish-form" onsubmit="handlePublish(event)">
+                    <div class="publish-main">
+                        <div class="input-group">
+                            <span class="input-label">🎥 上传视频文件 (MP4 格式)</span>
+                            <div class="dropzone" id="dropzone" onclick="document.getElementById('video-input').click()">
+                                <svg class="dropzone-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+                                <div>
+                                    <p style="font-weight: 600; margin-bottom: 0.25rem;">点击或将视频文件拖拽至此处</p>
+                                    <p style="font-size: 0.8rem; color: var(--text-muted)">推荐 MP4 格式，分辨率不低于 720p</p>
+                                </div>
+                                <div class="dropzone-file-info" id="file-info">
+                                    <span style="font-size: 1rem">⚡ 已装载待发视频:</span>
+                                    <span id="selected-file-name" style="font-size: 0.9rem; color: #fff;"></span>
+                                </div>
+                            </div>
+                            <input type="file" id="video-input" accept="video/mp4" style="display: none" onchange="handleFileSelect(this)">
+                        </div>
+                        
+                        <div class="input-group">
+                            <span class="input-label">✍️ 视频发布文案 (可添加话题如 #科技 #生活)</span>
+                            <textarea id="publish-title" class="input-field" rows="4" placeholder="填写视频简介，添加话题或艾特好友，例如：买手机不要再踩坑了！#科技数码 #手机推荐" required></textarea>
+                        </div>
+                        
+                        <button type="submit" class="btn" style="width: fit-content; padding: 0.8rem 2.5rem; margin-top: 1rem;">
+                            🚀 立即一键矩阵发布
+                        </button>
+                    </div>
+                    
+                    <div class="publish-sidebar">
+                        <div class="sidebar-title">
+                            <span>🎯 勾选发布账号</span>
+                            <button type="button" class="btn btn-secondary" style="padding: 0.25rem 0.5rem; font-size: 0.75rem;" onclick="toggleSelectAllAccounts()">
+                                全选/反选
+                            </button>
+                        </div>
+                        
+                        <div id="selection-accounts-list" class="accounts-list-selection">
+                            <!-- Loaded dynamically -->
+                        </div>
+                    </div>
+                </form>
+            </div>
+            
+            <!-- Panel 3: Publishing Logs -->
+            <div id="panel-logs" class="panel">
+                <div class="panel-header">
+                    <div>
+                        <div class="panel-title">📄 分发任务大盘</div>
+                        <div class="panel-desc">查看挂载的后台发布任务、实时滚动抓取发布节点日志。</div>
+                    </div>
+                </div>
+                
+                <div id="tasks-container" class="tasks-list">
+                    <!-- Loaded dynamically -->
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- Login QR code interaction Popup Modal -->
+    <div class="modal" id="add-account-modal">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 style="font-family: 'Outfit', sans-serif; font-size: 1.2rem;">🔐 扫码添加抖音账号</h3>
+                <button class="modal-close" onclick="closeAddAccountModal()">&times;</button>
+            </div>
+            
+            <div class="input-group">
+                <span class="input-label">🌐 独享 IP 代理 (可选)</span>
+                <input type="text" id="proxy-server" class="input-field" placeholder="http://ip:port 或 http://user:pass@ip:port">
+                <p style="font-size: 0.75rem; color: var(--text-muted);">配置独享代理能保护矩阵账号防同 IP 风控封号</p>
+            </div>
+            
+            <button class="btn" id="btn-generate-qr" onclick="generateQR()">
+                🔮 开始生成登录二维码
+            </button>
+            
+            <div class="qr-placeholder" id="qr-area" style="display: none;">
+                <div class="loading-spinner" id="qr-loading"></div>
+                <span style="font-size: 0.85rem; color: var(--text-muted);" id="qr-loading-text">正在启动 Chrome 抓取登录凭证...</span>
+                <img class="qr-image" id="qr-img" alt="登录二维码">
+                <div class="qr-status-msg" id="qr-status"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Security verification QR code Popup Modal -->
+    <div class="modal" id="publish-verify-modal">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 style="font-family: 'Outfit', sans-serif; font-size: 1.2rem; color: var(--warning)">🔑 抖音安全发布验证</h3>
+                <button class="modal-close" onclick="closeVerificationModal()">&times;</button>
+            </div>
+            <p style="font-size: 0.85rem; color: var(--text-muted); text-align: center; line-height: 1.4;">为确保安全发布，请使用当前绑定的抖音 App 扫描下方安全二维码进行验证</p>
+            <div class="qr-placeholder" style="display: flex; aspect-ratio: auto; padding: 1.5rem 0; background: rgba(0,0,0,0.15); border-radius: 12px; align-items: center; justify-content: center;">
+                <img id="publish-verify-qr-img" style="display: block; max-width: 260px; max-height: 260px; border-radius: 8px; box-shadow: 0 5px 15px rgba(0,0,0,0.3);" alt="安全验证二维码">
+            </div>
+            <div class="qr-status-msg" style="text-align: center; color: var(--secondary); font-size: 0.82rem; font-weight: 500;">📱 手机端扫码完成后，后台将自动识别并继续视频分发</div>
+        </div>
+    </div>
+
+    <script>
+        let accounts = [];
+        let tasks = [];
+        let pollingInterval = null;
+        let selectedFile = null;
+        let qrSessionId = null;
+        let qrPollingTimer = null;
+
+        // Init loads
+        window.addEventListener('DOMContentLoaded', () => {
+            loadAccounts();
+            loadTasks();
+            
+            // Periodically refresh list data (every 5s)
+            pollingInterval = setInterval(() => {
+                loadAccounts();
+                loadTasks();
+            }, 5000);
+            
+            // Set up Drag & Drop for video uploads
+            setupDragAndDrop();
+        });
+
+        // Tab Switching
+        function switchPanel(panelId, el) {
+            document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+            
+            document.getElementById(`panel-${panelId}`).classList.add('active');
+            el.classList.add('active');
+            
+            if (panelId === 'pool') loadAccounts();
+            if (panelId === 'publish') loadAccountsForPublish();
+            if (panelId === 'logs') loadTasks();
+        }
+
+        // --- ACCOUNT SERVICE CALLS ---
+        
+        async function loadAccounts() {
+            try {
+                const response = await fetch('/api/accounts');
+                accounts = await response.json();
+                renderAccountsGrid();
+            } catch (e) {
+                console.error("加载账号池失败", e);
+            }
+        }
+        
+        function renderAccountsGrid() {
+            const container = document.getElementById('accounts-container');
+            if (accounts.length === 0) {
+                container.innerHTML = `
+                    <div class="empty-state" style="grid-column: 1/-1">
+                        <div class="empty-icon">👥</div>
+                        <h3>账号池空空如也</h3>
+                        <p style="font-size: 0.9rem; color: var(--text-muted);">点击右上角的“添加账号”扫码登录绑定您的矩阵账号</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            container.innerHTML = accounts.map(acc => {
+                const proxyStr = acc.proxy ? acc.proxy.server : '未配置 (使用本地)';
+                const statusBadge = acc.status === 'active' 
+                    ? `<span class="badge badge-active">正常活跃</span>`
+                    : `<span class="badge badge-expired">登录过期</span>`;
+                    
+                const avatarSrc = acc.avatar || 'https://p3-pc.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-avt-0015_3.jpeg';
+                
+                // Expose a rescan button on the card if the session has expired
+                const reloginButtonHtml = acc.status !== 'active'
+                    ? `<button class="btn btn-secondary" style="padding: 0.35rem 0.6rem; font-size: 0.72rem; width: 100%; margin-top: 0.5rem; justify-content: center;" onclick="reloginAccount('${acc.proxy ? acc.proxy.server : ''}')">🔄 重新扫码登录</button>`
+                    : '';
+                
+                return `
+                    <div class="account-card ${acc.status !== 'active' ? 'expired' : ''}">
+                        <div class="card-header">
+                            <img class="avatar" src="${avatarSrc}" alt="${acc.nickname}">
+                            <div class="account-details">
+                                <div class="nickname" title="${acc.nickname}">${acc.nickname}</div>
+                                ${statusBadge}
+                            </div>
+                        </div>
+                        <div class="card-body">
+                            <div class="card-item">
+                                <span>关联代理 IP</span>
+                                <span style="color: #fff; font-family: monospace;" title="${proxyStr}">${truncateString(proxyStr, 22)}</span>
+                            </div>
+                            <div class="card-item">
+                                <span>绑定时间</span>
+                                <span style="font-size: 0.78rem;">${formatDate(acc.created_at)}</span>
+                            </div>
+                            ${reloginButtonHtml}
+                        </div>
+                        <div class="card-action">
+                            <button class="icon-btn" onclick="checkAccountStatus(${acc.id}, this)" title="检测账号 Cookies 有效性" style="color: var(--secondary); margin-right: 0.25rem;">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+                            </button>
+                            <button class="icon-btn" onclick="deleteAccount(${acc.id})" title="下线并移除账号">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        async function deleteAccount(id) {
+            if (!confirm("您确定要移除该矩阵账号吗？这会彻底清除其登录 Cookies。")) return;
+            try {
+                const res = await fetch(`/api/accounts/${id}`, { method: 'DELETE' });
+                const data = await res.json();
+                if (data.success) {
+                    loadAccounts();
+                }
+            } catch (e) {
+                alert("移除账号失败: " + e.message);
+            }
+        }
+
+        async function checkAccountStatus(id, btnEl) {
+            const originalHtml = btnEl.innerHTML;
+            btnEl.innerHTML = '<span class="loading-spinner" style="width: 12px; height: 12px; border-width: 1.5px; border-top-color: var(--secondary);"></span>';
+            btnEl.disabled = true;
+            try {
+                const response = await fetch(`/api/accounts/check-status/${id}`, { method: 'POST' });
+                const data = await response.json();
+                if (data.status === 'active') {
+                    alert(`✅ 账号状态健康，目前正常活跃中！`);
+                } else if (data.status === 'expired') {
+                    alert(`❌ 该账号登录 Cookies 已过期失效，请重新扫码！`);
+                } else {
+                    alert(`⚠️ 检测时出现波动，请重试。 (${data.message})`);
+                }
+                loadAccounts();
+            } catch (e) {
+                alert("检测网络发生异常: " + e.message);
+            } finally {
+                btnEl.innerHTML = originalHtml;
+                btnEl.disabled = false;
+            }
+        }
+
+        function reloginAccount(proxyServer) {
+            openAddAccountModal();
+            if (proxyServer && proxyServer !== 'undefined') {
+                document.getElementById('proxy-server').value = proxyServer;
+            }
+            generateQR();
+        }
+
+        // --- ADD ACCOUNT & SCAN FLOW ---
+
+        function openAddAccountModal() {
+            document.getElementById('add-account-modal').style.display = 'flex';
+            resetQRModal();
+        }
+
+        function closeAddAccountModal() {
+            document.getElementById('add-account-modal').style.display = 'none';
+            stopQRPolling();
+            if (qrSessionId) {
+                // Let backend know we cancelled or closed
+                fetch(`/api/accounts/login-status/${qrSessionId}`); 
+                qrSessionId = null;
+            }
+        }
+        
+        function resetQRModal() {
+            document.getElementById('proxy-server').value = '';
+            document.getElementById('btn-generate-qr').style.display = 'block';
+            document.getElementById('proxy-server').disabled = false;
+            document.getElementById('qr-area').style.display = 'none';
+            document.getElementById('qr-img').style.display = 'none';
+            document.getElementById('qr-loading').style.display = 'block';
+            document.getElementById('qr-loading-text').style.display = 'block';
+            document.getElementById('qr-loading-text').innerText = '正在启动 Chrome 抓取登录凭证...';
+            document.getElementById('qr-status').innerText = '';
+        }
+
+        async function generateQR() {
+            const proxyServer = document.getElementById('proxy-server').value.trim();
+            const btnGen = document.getElementById('btn-generate-qr');
+            const proxyInput = document.getElementById('proxy-server');
+            const qrArea = document.getElementById('qr-area');
+            
+            btnGen.style.display = 'none';
+            proxyInput.disabled = true;
+            qrArea.style.display = 'flex';
+            
+            const reqBody = {};
+            if (proxyServer) {
+                reqBody.proxy = { server: proxyServer };
+            }
+            
+            try {
+                const response = await fetch('/api/accounts/login-qr', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(reqBody)
+                });
+                
+                const data = await response.json();
+                if (data.success) {
+                    qrSessionId = data.session_id;
+                    
+                    // Show QR image
+                    const qrImg = document.getElementById('qr-img');
+                    qrImg.src = data.qr_code;
+                    qrImg.style.display = 'block';
+                    
+                    document.getElementById('qr-loading').style.display = 'none';
+                    document.getElementById('qr-loading-text').style.display = 'none';
+                    
+                    const qrStatus = document.getElementById('qr-status');
+                    qrStatus.innerText = '📱 手机请使用抖音 App 扫码登录...';
+                    
+                    // Begin polling for status
+                    startQRPolling();
+                } else {
+                    alert("获取登录二维码失败: " + data.detail);
+                    resetQRModal();
+                }
+            } catch (e) {
+                alert("生成二维码网络异常: " + e.message);
+                resetQRModal();
+            }
+        }
+
+        function startQRPolling() {
+            stopQRPolling();
+            qrPollingTimer = setInterval(async () => {
+                if (!qrSessionId) return;
+                try {
+                    const response = await fetch(`/api/accounts/login-status/${qrSessionId}`);
+                    const data = await response.json();
+                    
+                    const statusText = document.getElementById('qr-status');
+                    
+                    if (data.status === 'success') {
+                        statusText.innerText = `✅ 登录成功！欢迎，${data.nickname}`;
+                        statusText.style.color = 'var(--success)';
+                        stopQRPolling();
+                        setTimeout(() => {
+                            closeAddAccountModal();
+                            loadAccounts();
+                        }, 2000);
+                    } else if (data.status === 'expired') {
+                        statusText.innerText = '❌ 二维码已失效，请重新生成！';
+                        statusText.style.color = 'var(--error)';
+                        stopQRPolling();
+                    } else if (data.status === 'timeout') {
+                        statusText.innerText = '❌ 扫码超时，请重新点击生成。';
+                        statusText.style.color = 'var(--error)';
+                        stopQRPolling();
+                    } else if (data.status === 'failed') {
+                        statusText.innerText = `❌ 登录异常: ${data.message}`;
+                        statusText.style.color = 'var(--error)';
+                        stopQRPolling();
+                    }
+                } catch (e) {
+                    console.error("轮询登录状态异常", e);
+                }
+            }, 2000);
+        }
+
+        function stopQRPolling() {
+            if (qrPollingTimer) {
+                clearInterval(qrPollingTimer);
+                qrPollingTimer = null;
+            }
+        }
+
+        // --- BULK VIDEO PUBLISHING FLOW ---
+
+        function loadAccountsForPublish() {
+            const list = document.getElementById('selection-accounts-list');
+            if (accounts.length === 0) {
+                list.innerHTML = `<p style="font-size: 0.85rem; color: var(--text-muted); padding: 1rem 0;">没有可用的活跃账号</p>`;
+                return;
+            }
+            
+            list.innerHTML = accounts.map(acc => {
+                const disabledAttr = acc.status !== 'active' ? 'disabled' : '';
+                const titleText = acc.status !== 'active' ? '此账号登录已失效，无法勾选' : '';
+                const activeClass = acc.status === 'active' ? 'active' : 'expired';
+                
+                return `
+                    <div class="select-acc-row ${activeClass}" onclick="toggleRowCheckbox(this, event)" title="${titleText}">
+                        <input type="checkbox" name="select-account" value="${acc.id}" ${disabledAttr} onclick="event.stopPropagation()">
+                        <img class="mini-avatar" src="${acc.avatar || 'https://p3-pc.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-avt-0015_3.jpeg'}" alt="">
+                        <span class="mini-name">${acc.nickname}</span>
+                        ${acc.status !== 'active' ? '<span style="font-size: 0.72rem; color: var(--error);">失效</span>' : ''}
+                    </div>
+                `;
+            }).join('');
+        }
+        
+        function toggleRowCheckbox(rowEl, event) {
+            const cb = rowEl.querySelector('input[type="checkbox"]');
+            if (cb.disabled) return;
+            cb.checked = !cb.checked;
+        }
+        
+        let allSelected = false;
+        function toggleSelectAllAccounts() {
+            const checkboxes = document.querySelectorAll('input[name="select-account"]');
+            allSelected = !allSelected;
+            checkboxes.forEach(cb => {
+                if (!cb.disabled) {
+                    cb.checked = allSelected;
+                }
+            });
+        }
+
+        // File Selection Drag & Drop
+        function setupDragAndDrop() {
+            const dropzone = document.getElementById('dropzone');
+            
+            ['dragenter', 'dragover'].forEach(eventName => {
+                dropzone.addEventListener(eventName, (e) => {
+                    e.preventDefault();
+                    dropzone.style.borderColor = 'var(--secondary)';
+                    dropzone.style.background = 'rgba(0, 243, 255, 0.02)';
+                }, false);
+            });
+            
+            ['dragleave', 'drop'].forEach(eventName => {
+                dropzone.addEventListener(eventName, (e) => {
+                    e.preventDefault();
+                    dropzone.style.borderColor = 'var(--border-color)';
+                    dropzone.style.background = 'transparent';
+                }, false);
+            });
+            
+            dropzone.addEventListener('drop', (e) => {
+                const dt = e.dataTransfer;
+                const files = dt.files;
+                if (files.length > 0 && files[0].type === 'video/mp4') {
+                    selectedFile = files[0];
+                    updateFileDisplay();
+                } else {
+                    alert("仅支持拖拽 MP4 格式的视频文件！");
+                }
+            });
+        }
+        
+        function handleFileSelect(input) {
+            if (input.files.length > 0) {
+                selectedFile = input.files[0];
+                updateFileDisplay();
+            }
+        }
+        
+        function updateFileDisplay() {
+            if (selectedFile) {
+                document.getElementById('file-info').style.display = 'flex';
+                document.getElementById('selected-file-name').innerText = selectedFile.name;
+                document.querySelector('.dropzone-icon').style.color = 'var(--success)';
+            }
+        }
+        
+        async function handlePublish(event) {
+            event.preventDefault();
+            
+            if (!selectedFile) {
+                alert("您必须先拖拽或上传一个视频文件！");
+                return;
+            }
+            
+            // Get selected account ids
+            const checkedBoxes = document.querySelectorAll('input[name="select-account"]:checked');
+            const selectedIds = Array.from(checkedBoxes).map(cb => cb.value);
+            
+            if (selectedIds.length === 0) {
+                alert("请在右侧选择至少一个发布视频的抖音账号！");
+                return;
+            }
+            
+            const title = document.getElementById('publish-title').value.trim();
+            if (!title) {
+                alert("请填写视频的发布文案及话题！");
+                return;
+            }
+            
+            const formData = new FormData();
+            formData.append('video', selectedFile);
+            formData.append('title', title);
+            formData.append('accounts', selectedIds.join(','));
+            
+            // Display loading / transition to logs
+            const submitBtn = event.target.querySelector('button[type="submit"]');
+            const originalBtnText = submitBtn.innerText;
+            submitBtn.innerText = '⚙️ 正在打包挂载任务...';
+            submitBtn.disabled = true;
+            
+            try {
+                const response = await fetch('/api/publish', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const data = await response.json();
+                if (data.success) {
+                    alert("🎉 批量发布任务挂载成功！视频分发已在后台默默排队执行。");
+                    // Reset publish Form
+                    selectedFile = null;
+                    document.getElementById('file-info').style.display = 'none';
+                    document.getElementById('publish-title').value = '';
+                    document.querySelector('.dropzone-icon').style.color = 'var(--text-muted)';
+                    document.querySelectorAll('input[name="select-account"]').forEach(cb => cb.checked = false);
+                    
+                    // Direct to Logs panel
+                    const logsNavBtn = document.querySelectorAll('.nav-btn')[2];
+                    switchPanel('logs', logsNavBtn);
+                } else {
+                    alert("批量分发失败: " + data.detail);
+                }
+            } catch (e) {
+                alert("提交任务网络故障: " + e.message);
+            } finally {
+                submitBtn.innerText = originalBtnText;
+                submitBtn.disabled = false;
+            }
+        }
+
+        // --- TASK LOGS SERVICE CALLS ---
+        
+        async function loadTasks() {
+            try {
+                const response = await fetch('/api/tasks');
+                tasks = await response.json();
+                renderTasksList();
+            } catch (e) {
+                console.error("加载任务大盘失败", e);
+            }
+        }
+        
+        function renderTasksList() {
+            const container = document.getElementById('tasks-container');
+            if (tasks.length === 0) {
+                container.innerHTML = `
+                    <div class="empty-state">
+                        <div class="empty-icon">📄</div>
+                        <h3>分发任务空空如也</h3>
+                        <p style="font-size: 0.9rem; color: var(--text-muted);">发布视频后，您将在这里实时看到全网分发的所有记录与排队日志</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            container.innerHTML = tasks.map(task => {
+                const statusClass = `task-${task.status}`;
+                let statusLabel = '排队中';
+                if (task.status === 'running') statusLabel = '正在分发';
+                if (task.status === 'completed') statusLabel = '分发完成';
+                if (task.status === 'failed') statusLabel = '任务失败';
+                
+                // Account jobs summaries
+                const jobsSummary = task.jobs.map(job => {
+                    let jobBadge = `<span style="color: var(--text-muted)">⏳ 挂起</span>`;
+                    if (job.status === 'running') jobBadge = `<span style="color: var(--secondary); animation: pulseText 1s infinite alternate;">⚙️ 分发中</span>`;
+                    if (job.status === 'completed') jobBadge = `<span style="color: var(--success)">✅ 成功</span>`;
+                    if (job.status === 'failed') jobBadge = `<span style="color: var(--error)" title="${job.error_msg || '未知错误'}">❌ 失败</span>`;
+                    if (job.status === 'waiting_verification') {
+                        jobBadge = `<span style="color: var(--warning); cursor: pointer; animation: pulseText 1s infinite alternate; font-weight: 600;" onclick="event.stopPropagation(); openVerificationModal('${job.error_msg}')">🔑 待扫码验证 (点击)</span>`;
+                    }
+                    return `<span style="font-size: 0.8rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05); padding: 0.2rem 0.5rem; border-radius: 6px; display: inline-flex; gap: 0.4rem; align-items: center;">${job.account_name}: ${jobBadge}</span>`;
+                }).join(' ');
+
+                return `
+                    <div class="task-row">
+                        <div class="task-summary" onclick="toggleLogsDrawer(${task.id})">
+                            <div class="task-info">
+                                <div class="task-title">${task.title}</div>
+                                <div class="task-meta">
+                                    <span>🎬 视频源: ${task.video_name}</span>
+                                    <span>📅 挂载时间: ${formatDate(task.created_at)}</span>
+                                    <span>👥 分发矩阵: ${task.accounts_count} 个账号</span>
+                                </div>
+                                <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.65rem;">
+                                    ${jobsSummary}
+                                </div>
+                            </div>
+                            <div class="task-status-container">
+                                <span class="task-badge ${statusClass}">${statusLabel}</span>
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted);"><polyline points="6 9 12 15 18 9"></polyline></svg>
+                            </div>
+                        </div>
+                        <div class="log-drawer" id="drawer-${task.id}">
+                            <div class="log-terminal" id="terminal-${task.id}">${task.logs || '等待后台线程处理入库日志...'}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+        
+        function toggleLogsDrawer(taskId) {
+            const drawer = document.getElementById(`drawer-${taskId}`);
+            const isVisible = drawer.style.display === 'block';
+            
+            // Close all drawers
+            document.querySelectorAll('.log-drawer').forEach(d => d.style.display = 'none');
+            
+            if (!isVisible) {
+                drawer.style.display = 'block';
+                // Scroll terminal to bottom
+                const term = document.getElementById(`terminal-${taskId}`);
+                term.scrollTop = term.scrollHeight;
+            }
+        }
+
+        // --- UTILS ---
+        
+        function truncateString(str, num) {
+            if (str.length <= num) return str;
+            return str.slice(0, num) + '...';
+        }
+        
+        function formatDate(isoString) {
+            if (!isoString) return '';
+            try {
+                const date = new Date(isoString);
+                return date.toLocaleString('zh-CN', { hour12: false });
+            } catch (e) {
+                return isoString;
+            }
+        }
+        function openVerificationModal(base64Qr) {
+            document.getElementById('publish-verify-qr-img').src = base64Qr;
+            document.getElementById('publish-verify-modal').style.display = 'flex';
+        }
+
+        function closeVerificationModal() {
+            document.getElementById('publish-verify-modal').style.display = 'none';
+        }
+    </script>
+</body>
+</html>

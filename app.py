@@ -1,0 +1,351 @@
+import os
+import sys
+import uuid
+import shutil
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from typing import List, Optional
+
+# Force ProactorEventLoop on Windows to support Playwright subprocesses properly
+if sys.platform.startswith('win'):
+    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+import db
+from browser import DouyinBrowserManager
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logger = logging.getLogger("DouyinWebPublisher")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
+UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
+
+os.makedirs(TEMPLATES_DIR, exist_ok=True)
+os.makedirs(UPLOADS_DIR, exist_ok=True)
+
+# Initialize browser manager
+browser_manager = DouyinBrowserManager()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup
+    logger.info("Starting Douyin Web Publisher service...")
+    yield
+    # Shutdown: ensure we clean up all browser contexts to avoid memory leaks
+    logger.info("Shutting down service, cleaning up browser sessions...")
+    await browser_manager.cleanup_all_sessions()
+
+app = FastAPI(
+    title="抖音 Web 账号池与发布系统",
+    description="基于 Playwright + FastAPI 的多账号矩阵视频分发控制台",
+    version="1.0.0",
+    lifespan=lifespan
+)
+
+# Enable CORS
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+templates = Jinja2Templates(directory=TEMPLATES_DIR)
+
+# --- PYDANTIC SCHEMAS ---
+
+class ProxyConfig(BaseModel):
+    server: Optional[str] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+
+class QRRequest(BaseModel):
+    proxy: Optional[ProxyConfig] = None
+
+# --- BACKGROUND PUBLISH WORKER ---
+
+async def run_publish_queue(task_id: int, video_path: str, title: str, account_ids: List[int]):
+    """
+    Executes the video publishing task sequentially for each account in the background.
+    """
+    db.update_publish_task_status(task_id, "running")
+    db.add_task_log(task_id, "🔔 批量分发控制系统已启动，正在准备逐个账号发布视频...")
+    
+    # Track completion status
+    success_count = 0
+    fail_count = 0
+    
+    # Query jobs
+    task_data = db.get_publish_task(task_id)
+    jobs_map = {job["account_id"]: job["id"] for job in task_data["jobs"]}
+    
+    for account_id in account_ids:
+        job_id = jobs_map.get(account_id)
+        if not job_id:
+            continue
+            
+        account = db.get_account(account_id)
+        if not account:
+            db.update_publish_job(job_id, "failed", "账号已被从系统删除")
+            db.add_task_log(task_id, f"❌ 账号 ID {account_id} 在数据库中未找到，跳过发布。")
+            fail_count += 1
+            continue
+            
+        nickname = account["nickname"]
+        db.update_publish_job(job_id, "running")
+        db.add_task_log(task_id, f"🎬 【账号: {nickname}】发布任务已挂起，正在启动隔离浏览器...")
+        
+        # Trigger Playwright publish execution
+        success, error_msg = await browser_manager.publish_video(
+            account_id=account_id,
+            video_path=video_path,
+            title=title,
+            task_id=task_id
+        )
+        
+        if success:
+            db.update_publish_job(job_id, "completed")
+            success_count += 1
+        else:
+            db.update_publish_job(job_id, "failed", error_msg)
+            fail_count += 1
+            
+        # Dynamic gap delay between posts to prevent anti-bot alarms
+        if account_id != account_ids[-1]:
+            delay = 6
+            db.add_task_log(task_id, f"⏳ 等待 {delay} 秒后，自动启动下一个账号的分发...")
+            await asyncio.sleep(delay)
+            
+    # Clean up local video file
+    try:
+        if os.path.exists(video_path):
+            os.remove(video_path)
+            db.add_task_log(task_id, "🧹 本地视频暂存文件已成功清除。")
+    except Exception as e:
+        logger.error(f"Error removing temporary video file: {e}")
+        
+    # Finalize task status
+    final_status = "completed"
+    if success_count == 0 and fail_count > 0:
+        final_status = "failed"
+        
+    db.update_publish_task_status(task_id, final_status)
+    db.add_task_log(
+        task_id, 
+        f"🎉 矩阵分发任务全部执行完毕！成功数: {success_count}，失败数: {fail_count}。"
+    )
+
+# --- API ENDPOINTS ---
+
+@app.get("/", response_class=HTMLResponse)
+async def read_index(request: Request):
+    """Renders the gorgeous glassmorphism administration console dashboard."""
+    return templates.TemplateResponse(request=request, name="index.html")
+
+@app.get("/api/accounts")
+async def get_accounts():
+    """Fetches all accounts in the account pool."""
+    accounts = db.get_accounts()
+    # Strip sensitive cookies data for transmission
+    for acc in accounts:
+        acc.pop("cookies", None)
+    return accounts
+
+@app.delete("/api/accounts/{account_id}")
+async def delete_account(account_id: int):
+    """Deletes an account from the pool."""
+    db.delete_account(account_id)
+    return {"success": True, "message": "账号已成功从池中移除"}
+
+@app.post("/api/accounts/check-status/{account_id}")
+async def check_account_status(account_id: int):
+    """
+    Checks if the cookies for a specific account are still valid by navigating
+    to the creator portal upload page in headless mode.
+    """
+    account = db.get_account(account_id)
+    if not account:
+        raise HTTPException(status_code=404, detail="账号不存在")
+        
+    cookies = account["cookies"]
+    proxy = account["proxy"]
+    
+    await browser_manager.ensure_playwright()
+    
+    launch_args = [
+        "--disable-blink-features=AutomationControlled",
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-web-security"
+    ]
+    
+    context_args = {
+        "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        "viewport": {"width": 1280, "height": 800},
+        "locale": "zh-CN",
+        "timezone_id": "Asia/Shanghai"
+    }
+    if proxy and proxy.get("server"):
+        context_args["proxy"] = proxy
+        
+    browser = None
+    context = None
+    page = None
+    
+    try:
+        from playwright_stealth import Stealth
+        browser = await browser_manager.playwright.chromium.launch(headless=True, args=launch_args)
+        context = await browser.new_context(**context_args)
+        page = await context.new_page()
+        
+        await Stealth().apply_stealth_async(page)
+        await context.add_cookies(cookies)
+        
+        # Navigate to creator portal to test session validity
+        await page.goto("https://creator.douyin.com/creator-micro/content/upload", timeout=15000, wait_until="domcontentloaded")
+        await asyncio.sleep(2)
+        
+        current_url = page.url
+        is_login = "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible()
+        
+        if is_login:
+            db.update_account_status(account_id, "expired")
+            return {"status": "expired", "message": "Cookies已过期或失效"}
+        else:
+            db.update_account_status(account_id, "active")
+            return {"status": "active", "message": "正常活跃中"}
+            
+    except Exception as e:
+        logger.error(f"Error checking cookies status for account {account['nickname']}: {e}")
+        return {"status": "unknown", "message": f"检测发生异常: {str(e)}"}
+    finally:
+        if page:
+            await page.close()
+        if context:
+            await context.close()
+        if browser:
+            await browser.close()
+
+@app.post("/api/accounts/update-proxy/{account_id}")
+async def update_proxy(account_id: int, proxy: ProxyConfig):
+    """Updates the proxy configuration for an existing account."""
+    proxy_dict = None
+    if proxy.server:
+        proxy_dict = {
+            "server": proxy.server,
+            "username": proxy.username or None,
+            "password": proxy.password or None
+        }
+    db.update_account_proxy(account_id, proxy_dict)
+    return {"success": True, "message": "代理配置已更新"}
+
+@app.post("/api/accounts/login-qr")
+async def get_login_qr(request: QRRequest):
+    """
+    Initializes a new headless login session and returns a QR code screenshot.
+    """
+    session_id = uuid.uuid4().hex
+    proxy_dict = None
+    if request.proxy and request.proxy.server:
+        proxy_dict = {
+            "server": request.proxy.server,
+            "username": request.proxy.username or None,
+            "password": request.proxy.password or None
+        }
+        
+    try:
+        # Generate QR code base64 from browser
+        qr_code_base64 = await browser_manager.get_login_qrcode(session_id, proxy_dict)
+        return {
+            "success": True,
+            "session_id": session_id,
+            "qr_code": qr_code_base64
+        }
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"无法生成登录二维码: {str(e)}"
+        )
+
+@app.get("/api/accounts/login-status/{session_id}")
+async def get_login_status(session_id: str):
+    """
+    Polls the scan status of a specific login session.
+    """
+    status = await browser_manager.check_login_status(session_id)
+    return JSONResponse(content=status)
+
+@app.post("/api/publish")
+async def publish_video_bulk(
+    video: UploadFile = File(...),
+    title: str = Form(...),
+    accounts: str = Form(...)  # Comma-separated account IDs, e.g., "1,2,3"
+):
+    """
+    Accepts video upload, saves it, creates publish tasks, and triggers the background publish queue.
+    """
+    try:
+        account_ids = [int(aid.strip()) for aid in accounts.split(",") if aid.strip()]
+    except ValueError:
+        raise HTTPException(status_code=400, detail="非法的账号 ID 格式列表")
+        
+    if not account_ids:
+        raise HTTPException(status_code=400, detail="至少需要选择一个账号发布视频")
+        
+    if not title:
+        raise HTTPException(status_code=400, detail="视频标题/简介不能为空")
+        
+    # Save uploaded file
+    file_ext = os.path.splitext(video.filename)[1] or ".mp4"
+    temp_filename = f"{uuid.uuid4().hex}{file_ext}"
+    temp_path = os.path.join(UPLOADS_DIR, temp_filename)
+    
+    try:
+        with open(temp_path, "wb") as buffer:
+            shutil.copyfileobj(video.file, buffer)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"保存上传视频失败: {str(e)}")
+        
+    # Create SQLite entries
+    task_id = db.create_publish_task(video.filename, title, len(account_ids))
+    for aid in account_ids:
+        acc = db.get_account(aid)
+        acc_name = acc["nickname"] if acc else f"未知账户(ID:{aid})"
+        db.create_publish_job(task_id, aid, acc_name)
+        
+    # Launch background async loop
+    asyncio.create_task(run_publish_queue(task_id, temp_path, title, account_ids))
+    
+    return {
+        "success": True,
+        "task_id": task_id,
+        "message": "批量分发任务已成功挂载到后台队列"
+    }
+
+@app.get("/api/tasks")
+async def get_tasks():
+    """Fetches all tasks and their active progress."""
+    return db.get_publish_tasks()
+
+@app.get("/api/tasks/{task_id}")
+async def get_task_details(task_id: int):
+    """Fetches a specific publish task."""
+    task = db.get_publish_task(task_id)
+    if not task:
+        raise HTTPException(status_code=404, detail="发布任务未找到")
+    return task
+
+if __name__ == "__main__":
+    import uvicorn
+    # Disable reload on Windows for stability under ProactorEventLoop and Playwright processes
+    uvicorn.run(app, host="0.0.0.0", port=8000)

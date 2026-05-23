@@ -1,0 +1,29 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Database
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Virtual Environment
+venv310/
+venv/
+.venv/
+Env/
+ENV/
+
+# User Uploaded Videos or Temp files
+uploads/
+视频.mp4
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# VS Code / IDEs
+.vscode/
+.idea/

@@ -1,0 +1,627 @@
+import os
+import asyncio
+import base64
+import json
+import logging
+from typing import Dict, Any, List, Optional, Tuple
+from playwright.async_api import async_playwright, Browser, BrowserContext, Page
+from playwright_stealth import Stealth
+import db
+
+# Setup logging
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logger = logging.getLogger("DouyinBrowserManager")
+
+class DouyinBrowserManager:
+    """
+    Manages Playwright operations for Douyin web accounts,
+    including capturing login QR codes, polling for login status,
+    and automating video publishing on creator.douyin.com.
+    """
+    def __init__(self):
+        # Keeps active login sessions in-memory: {session_id: {"browser": ..., "context": ..., "page": ..., "proxy": ...}}
+        self.active_sessions: Dict[str, Dict[str, Any]] = {}
+        self.playwright = None
+
+    async def ensure_playwright(self):
+        """Ensures that the playwright instance is active."""
+        if not self.playwright:
+            self.playwright = await async_playwright().start()
+
+    async def get_login_qrcode(self, session_id: str, proxy: Optional[Dict[str, Any]] = None) -> str:
+        """
+        Launches a headless browser, navigates to Douyin, triggers the login modal,
+        captures a screenshot of the QR code, and returns it as a Base64 encoded string.
+        """
+        await self.ensure_playwright()
+        logger.info(f"Generating login QR code for session {session_id} (Proxy: {proxy})")
+        
+        # Configure launch options
+        launch_args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
+            "--disable-web-security",
+            "--disable-features=IsolateOrigins,site-per-process"
+        ]
+        
+        # Launch browser (headless=False to support solving sliding puzzle verifications)
+        browser = await self.playwright.chromium.launch(
+            headless=False,
+            args=launch_args
+        )
+        
+        # Bind proxy if provided
+        context_args = {
+            "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+            "viewport": {"width": 1280, "height": 800},
+            "locale": "zh-CN",
+            "timezone_id": "Asia/Shanghai"
+        }
+        if proxy and proxy.get("server"):
+            context_args["proxy"] = proxy
+            
+        context = await browser.new_context(**context_args)
+        page = await context.new_page()
+        
+        # Apply stealth to look realistic
+        await Stealth().apply_stealth_async(page)
+        
+        # Save session references
+        self.active_sessions[session_id] = {
+            "browser": browser,
+            "context": context,
+            "page": page,
+            "proxy": proxy,
+            "created_at": asyncio.get_event_loop().time()
+        }
+        
+        # Navigate to Douyin
+        try:
+            logger.info("Navigating to Douyin homepage...")
+            try:
+                # 15s timeout is plenty for HTML and base scripts; we ignore media timeout
+                await page.goto("https://www.douyin.com/", timeout=15000, wait_until="domcontentloaded")
+            except Exception as e:
+                logger.warning(f"Page goto timed out or had a warning, but proceeding to click login: {e}")
+                
+            await asyncio.sleep(1.5)
+            
+            # Click the main login button to open the login modal
+            logger.info("Opening login popup...")
+            login_clicked = False
+            
+            # Poll up to 5 seconds to ensure elements are ready
+            for _ in range(10):
+                for selector in ['header >> text=登录', 'text=登录', 'button:has-text("登录")', 'div:has-text("登录")']:
+                    try:
+                        el = page.locator(selector).first
+                        if await el.is_visible():
+                            await el.click()
+                            login_clicked = True
+                            logger.info(f"Clicked login button with selector: {selector}")
+                            break
+                    except Exception:
+                        continue
+                if login_clicked:
+                    break
+                await asyncio.sleep(0.5)
+            
+            if not login_clicked:
+                logger.warning("Could not click login button, checking if modal is already open...")
+                
+            # Wait for login modal containing QR code
+            await asyncio.sleep(2)
+            
+            # Take screenshot of the QR code element
+            qr_element = None
+            for selector in [
+                'div[data-e2e="qrcode-login-container"] img',
+                'img[alt="二维码"]',
+                'img[src*="data:image/png;base64"]',
+                'img[src*="data:image/jpeg;base64"]',
+                'div[class*="qrcode"] img',
+                'canvas'
+            ]:
+                try:
+                    loc = page.locator(selector).first
+                    if await loc.is_visible():
+                        qr_element = loc
+                        logger.info(f"Located QR code element using: {selector}")
+                        break
+                except Exception:
+                    continue
+                    
+            if qr_element:
+                # Capture the QR code element directly
+                screenshot_bytes = await qr_element.screenshot(timeout=5000)
+            else:
+                # Fallback: take screenshot of the login container card
+                logger.info("QR image element not found, taking screenshot of login container...")
+                container_element = None
+                for selector in [
+                    'div[data-e2e="qrcode-login-container"]',
+                    'div:has-text("使用抖音 App 扫码")',
+                    'div:has-text("扫码登录")',
+                    '.login-portal-container',
+                    '.dy-login-container'
+                ]:
+                    try:
+                        loc = page.locator(selector).last
+                        if await loc.is_visible():
+                            container_element = loc
+                            break
+                    except Exception:
+                        continue
+                        
+                if container_element:
+                    screenshot_bytes = await container_element.screenshot(timeout=5000)
+                else:
+                    # Final fallback: screenshot the center of the viewport
+                    logger.warning("Login container not found, screenshotting center of viewport...")
+                    screenshot_bytes = await page.screenshot(
+                        clip={"x": 440, "y": 150, "width": 400, "height": 450}
+                    )
+            
+            # Encode to base64
+            base64_image = base64.b64encode(screenshot_bytes).decode("utf-8")
+            return f"data:image/png;base64,{base64_image}"
+            
+        except Exception as e:
+            logger.error(f"Error generating login QR code: {e}")
+            # Clean up on failure
+            await self.close_session(session_id)
+            raise e
+
+    async def check_login_status(self, session_id: str) -> Dict[str, Any]:
+        """
+        Checks the status of the login session.
+        If login cookies are detected, saves the account to DB and cleans up.
+        """
+        if session_id not in self.active_sessions:
+            return {"status": "not_found", "message": "登录会话不存在或已过期"}
+            
+        session = self.active_sessions[session_id]
+        context: BrowserContext = session["context"]
+        page: Page = session["page"]
+        proxy = session["proxy"]
+        
+        # Check session age (timeout after 3 minutes)
+        age = asyncio.get_event_loop().time() - session["created_at"]
+        if age > 180:
+            await self.close_session(session_id)
+            return {"status": "timeout", "message": "登录超时，二维码已失效"}
+            
+        try:
+            # Check for critical login cookies in browser context
+            cookies = await context.cookies()
+            # Strict auth check: Only sessionid or sessionid_ss guarantees a successful login session!
+            # Guest/anonymous visits will have other csrf and guard cookies set immediately, which we must ignore.
+            has_session = any(c["name"] in ["sessionid", "sessionid_ss"] for c in cookies)
+            
+            if has_session:
+                logger.info(f"Session {session_id} logged in successfully! Extracting user info...")
+                
+                # Fetch profile info inside the browser page context to bypass signature controls
+                user_info = None
+                try:
+                    user_info = await page.evaluate("""async () => {
+                        try {
+                            const resp = await fetch('/aweme/v1/web/user/profile/self/');
+                            const data = await resp.json();
+                            if (data && data.user) {
+                                return {
+                                    nickname: data.user.nickname,
+                                    avatar: data.user.avatar_thumb.url_list[0],
+                                    sec_uid: data.user.sec_uid
+                                };
+                            }
+                        } catch (e) {
+                            console.error("Fetch profile failed", e);
+                        }
+                        return null;
+                    }""")
+                except Exception as ex:
+                    logger.warning(f"Error evaluating self profile fetch: {ex}")
+                    
+                # DOM Fallbacks if internal API fetch fails
+                nickname = "抖音账户"
+                avatar = ""
+                sec_uid = ""
+                
+                if user_info and user_info.get("sec_uid"):
+                    nickname = user_info.get("nickname", "未知用户")
+                    avatar = user_info.get("avatar", "")
+                    sec_uid = user_info.get("sec_uid", "")
+                else:
+                    # Scrape DOM to get nickname & avatar
+                    logger.info("API fetch user profile failed, falling back to DOM scraping...")
+                    try:
+                        # Search for avatar image in header
+                        avatar_el = page.locator('header img[class*="avatar"], header img[src*="avatar"]').first
+                        if await avatar_el.count() > 0:
+                            avatar = await avatar_el.get_attribute("src") or ""
+                            
+                        # Search for nickname
+                        nickname_el = page.locator('span[class*="nickname"], a[href*="user"] span, div[class*="name"]').first
+                        if await nickname_el.count() > 0:
+                            nickname = await nickname_el.inner_text()
+                    except Exception as ex:
+                        logger.error(f"DOM scraping user details failed: {ex}")
+                        
+                    # Extract sec_uid from cookies or generate fallback
+                    for c in cookies:
+                        if c["name"] == "passport_csrf_token_default" or c["name"] == "sid_guard":
+                            sec_uid = c["value"][:32]
+                            break
+                    if not sec_uid:
+                        import time
+                        sec_uid = f"fallback_{int(time.time())}"
+                
+                # Save to database
+                account_id = db.add_or_update_account(
+                    nickname=nickname,
+                    avatar=avatar,
+                    sec_uid=sec_uid,
+                    cookies=cookies,
+                    proxy=proxy,
+                    status="active"
+                )
+                
+                # Close browser session
+                await self.close_session(session_id)
+                logger.info(f"Account '{nickname}' (ID: {account_id}) saved and active!")
+                return {"status": "success", "nickname": nickname, "avatar": avatar}
+                
+            # Check if QR code has expired on page
+            expired = False
+            for selector in ['text=二维码已失效', 'text=点击刷新', 'text=已失效']:
+                try:
+                    if await page.locator(selector).first.is_visible():
+                        expired = True
+                        break
+                except Exception:
+                    continue
+                    
+            if expired:
+                await self.close_session(session_id)
+                return {"status": "expired", "message": "二维码已失效，请重新生成"}
+                
+            return {"status": "scanning"}
+            
+        except Exception as e:
+            logger.error(f"Error checking login status: {e}")
+            await self.close_session(session_id)
+            return {"status": "failed", "message": str(e)}
+
+    async def close_session(self, session_id: str):
+        """Closes a specific active login session."""
+        if session_id in self.active_sessions:
+            session = self.active_sessions[session_id]
+            try:
+                await session["page"].close()
+                await session["context"].close()
+                await session["browser"].close()
+            except Exception:
+                pass
+            del self.active_sessions[session_id]
+            logger.info(f"Closed login session {session_id}")
+
+    async def cleanup_all_sessions(self):
+        """Closes all active login sessions."""
+        session_ids = list(self.active_sessions.keys())
+        for sid in session_ids:
+            await self.close_session(sid)
+        if self.playwright:
+            await self.playwright.stop()
+            self.playwright = None
+
+    async def _dismiss_modals(self, page: Page, task_id: Optional[int] = None):
+        """
+        Scans the page for common overlay modal buttons (like 'I know', 'Agree', 'Confirm')
+        and automatically clicks them to prevent them from blocking the user interaction.
+        """
+        for text in ["我知道了", "同意并继续", "确认", "确定", "同意", "好的", "暂不", "跳过"]:
+            try:
+                # Find all buttons with this text that are visible and enabled
+                btn = page.get_by_role("button", name=text).first
+                if await btn.count() > 0 and await btn.is_visible() and await btn.is_enabled():
+                    logger.info(f"Dismissing pop-up modal overlay by clicking: '{text}'")
+                    if task_id:
+                        db.add_task_log(task_id, f"⚙️ 检测到引导弹窗，自动点击：【{text}】")
+                    await btn.click()
+                    await asyncio.sleep(1.5)
+            except Exception as ex:
+                logger.debug(f"Dismiss modal error for text '{text}': {ex}")
+
+    # --- VIDEO PUBLISHING AUTOMATION ---
+
+    async def publish_video(self, account_id: int, video_path: str, title: str, task_id: int) -> Tuple[bool, str]:
+        """
+        Performs the complete video uploading & publishing flow for a single account
+        using Playwright, loaded cookies, and optional account proxy.
+        """
+        await self.ensure_playwright()
+        account = db.get_account(account_id)
+        if not account:
+            return False, "账号在数据库中不存在"
+            
+        nickname = account["nickname"]
+        cookies = account["cookies"]
+        proxy = account["proxy"]
+        
+        db.add_task_log(task_id, f"账号【{nickname}】: 开始初始化浏览器上下文...")
+        
+        launch_args = [
+            "--disable-blink-features=AutomationControlled",
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
+            "--disable-web-security"
+        ]
+        
+        browser = None
+        context = None
+        page = None
+        
+        try:
+            # Set up proxy options if configured
+            context_args = {
+                "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+                "viewport": {"width": 1280, "height": 800},
+                "locale": "zh-CN",
+                "timezone_id": "Asia/Shanghai"
+            }
+            if proxy and proxy.get("server"):
+                context_args["proxy"] = proxy
+                db.add_task_log(task_id, f"账号【{nickname}】: 使用代理 IP: {proxy.get('server')}")
+            else:
+                db.add_task_log(task_id, f"账号【{nickname}】: 未配置代理，使用本地网络出口")
+                
+            browser = await self.playwright.chromium.launch(headless=True, args=launch_args)
+            context = await browser.new_context(**context_args)
+            page = await context.new_page()
+            
+            # Apply stealth
+            await Stealth().apply_stealth_async(page)
+            
+            # Load account cookies
+            await context.add_cookies(cookies)
+            db.add_task_log(task_id, f"账号【{nickname}】: 已成功注入登录 Cookies")
+            
+            # Navigate to Douyin Creator upload page
+            db.add_task_log(task_id, f"账号【{nickname}】: 正在导航至创作者中心上传页面...")
+            await page.goto("https://creator.douyin.com/creator-micro/content/upload", timeout=45000, wait_until="domcontentloaded")
+            await asyncio.sleep(4)
+            await self._dismiss_modals(page, task_id)
+            
+            # Check for redirect to login page (which indicates expired cookies)
+            current_url = page.url
+            if "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible():
+                db.add_task_log(task_id, f"账号【{nickname}】: ❌ 检测到 Cookies 已过期或失效，已自动退出！")
+                db.update_account_status(account_id, "expired")
+                return False, "登录 Cookies 已过期或失效，请在后台重新扫码登录"
+                
+            db.add_task_log(task_id, f"账号【{nickname}】: 登录验证成功！正在准备文件上传...")
+            
+            # Wait for file input element to load
+            file_input = page.locator('input[type="file"]').first
+            try:
+                await file_input.wait_for(state="attached", timeout=15000)
+            except Exception:
+                # Retry selector if it didn't attach
+                file_input = page.locator('input[type="file"]').first
+                await file_input.wait_for(state="attached", timeout=10000)
+                
+            # Perform file upload
+            db.add_task_log(task_id, f"账号【{nickname}】: 正在传输视频文件：{os.path.basename(video_path)}")
+            await file_input.set_input_files(video_path)
+            db.add_task_log(task_id, f"账号【{nickname}】: 视频文件上传中，等待服务器响应...")
+            
+            # Wait for uploading progress to complete
+            # We look for "上传成功" or "100%" or wait for title/description input area to become active
+            upload_success = False
+            for i in range(120): # Max 2 minutes wait
+                await asyncio.sleep(2)
+                # Check for "上传成功" or "100%" or check if form editor appears
+                page_text = await page.content()
+                if "上传成功" in page_text or "上传已完成" in page_text or "发布" in page_text and "简介" in page_text:
+                    upload_success = True
+                    break
+                    
+            if not upload_success:
+                db.add_task_log(task_id, f"账号【{nickname}】: ❌ 视频上传超时，未检测到成功响应！")
+                return False, "视频文件上传超时，服务器未能在120秒内确认上传成功"
+                
+            db.add_task_log(task_id, f"账号【{nickname}】: 视频上传完毕！正在配置标题与话题...")
+            await self._dismiss_modals(page, task_id)
+            
+            # Locate Title / Description text area
+            editor = None
+            for selector in [
+                'div[role="textbox"]',
+                'div.public-DraftEditor-content',
+                'div[class*="editor"]',
+                'textarea[placeholder*="简介"]',
+                'div[placeholder*="简介"]',
+                'textarea[placeholder*="添加作品简介"]',
+                'div[placeholder*="添加作品简介"]'
+            ]:
+                try:
+                    loc = page.locator(selector).first
+                    if await loc.is_visible():
+                        editor = loc
+                        logger.info(f"Located description editor using: {selector}")
+                        break
+                except Exception:
+                    continue
+                    
+            if not editor:
+                db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 未能精确定位到简介输入框，尝试使用万能输入...")
+                # Try clicking and typing globally or targeting body
+                await page.keyboard.press("Tab")
+                await asyncio.sleep(1)
+            else:
+                await editor.click()
+                await asyncio.sleep(0.5)
+                # Select all and delete default or existing text
+                await page.keyboard.press("Control+A")
+                await page.keyboard.press("Backspace")
+                await asyncio.sleep(0.5)
+                # Type title slowly to trigger suggestion drop-downs naturally
+                await editor.type(title, delay=100)
+                await asyncio.sleep(2)
+                
+            db.add_task_log(task_id, f"账号【{nickname}】: 简介配置完毕。正在触发发布...")
+            await self._dismiss_modals(page, task_id)
+            
+            # Locate and click the "发布" (Publish) button
+            publish_btn = None
+            for selector in [
+                'button:has-text("发布")',
+                'button[class*="publish"]',
+                'text=发布',
+                'div[class*="publish"] button'
+            ]:
+                try:
+                    loc = page.locator(selector).last
+                    if await loc.is_visible() and await loc.is_enabled():
+                        publish_btn = loc
+                        logger.info(f"Located publish button using: {selector}")
+                        break
+                except Exception:
+                    continue
+                    
+            if not publish_btn:
+                # Safe fallback
+                publish_btn = page.get_by_role("button", name="发布", exact=True).last
+                
+            await publish_btn.click()
+            db.add_task_log(task_id, f"账号【{nickname}】: 已点击发布按钮，正在检测安全验证状态...")
+            
+            # Wait up to 5 seconds to check if a security verification pop-up appears
+            is_verified = True
+            verification_triggered = False
+            
+            for _ in range(10):
+                await asyncio.sleep(0.5)
+                has_verification = await page.locator('text=接收短信验证码').is_visible() or \
+                                   await page.locator('text=安全验证').is_visible() or \
+                                   await page.locator('text=使用原设备扫码').is_visible() or \
+                                   await page.locator('text=当前手机号').is_visible()
+                if has_verification:
+                    verification_triggered = True
+                    break
+                    
+            if verification_triggered:
+                db.add_task_log(task_id, f"⚠️ 账号【{nickname}】: 触发安全发布验证！正在切换为二维码验证模式...")
+                
+                # Fetch job_id from SQLite to update status dynamically
+                job_id = None
+                try:
+                    conn = db.get_db_connection()
+                    cursor = conn.cursor()
+                    cursor.execute("SELECT id FROM publish_jobs WHERE task_id = ? AND account_id = ?", (task_id, account_id))
+                    row = cursor.fetchone()
+                    if row:
+                        job_id = row[0]
+                    conn.close()
+                except Exception as ex:
+                    logger.error(f"Failed to query job_id from SQLite: {ex}")
+                    
+                # Click "使用原设备扫码" to show the QR code
+                clicked_qr_mode = False
+                for selector in ['text=使用原设备扫码', 'div:has-text("使用原设备扫码")', 'span:has-text("使用原设备扫码")', 'a:has-text("使用原设备扫码")']:
+                    try:
+                        el = page.locator(selector).first
+                        if await el.count() > 0 and await el.is_visible():
+                            await el.click()
+                            clicked_qr_mode = True
+                            logger.info(f"Clicked QR verification mode selector: {selector}")
+                            break
+                    except Exception:
+                        continue
+                        
+                if clicked_qr_mode:
+                    await asyncio.sleep(2.5)
+                    
+                    # Capture screenshot of the QR verification modal dialog
+                    screenshot_bytes = None
+                    for selector in ['div.dy-modal', 'div[class*="modal"]', 'div[class*="dialog"]', '.portal-container']:
+                        try:
+                            loc = page.locator(selector).last
+                            if await loc.count() > 0 and await loc.is_visible() and "扫码" in await loc.inner_text():
+                                screenshot_bytes = await loc.screenshot(timeout=5000)
+                                break
+                        except Exception:
+                            continue
+                            
+                    if not screenshot_bytes:
+                        # Fallback: take viewport clip containing standard modal coordinates
+                        logger.warning("Could not find dialog modal container for screenshot, using fallback clip.")
+                        screenshot_bytes = await page.screenshot(clip={"x": 420, "y": 170, "width": 440, "height": 460})
+                        
+                    # Save to DB so frontend can fetch and render it
+                    base64_qr = f"data:image/png;base64,{base64.b64encode(screenshot_bytes).decode('utf-8')}"
+                    
+                    if job_id:
+                        db.update_publish_job(job_id, "waiting_verification", base64_qr)
+                        db.add_task_log(task_id, f"账号【{nickname}】: 🔑 二维码获取成功！请前往控制台“发布日志监控”面板，点击该账号闪烁的【🔑 待验证】按钮扫码！")
+                    else:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 二维码获取成功，但因内部参数缺失无法渲染至前端大盘！")
+                        
+                    # Poll and wait up to 120s for scanning confirmation
+                    is_verified = False
+                    for sec in range(60): # 120s total polling
+                        await asyncio.sleep(2)
+                        
+                        # Verify successful scan (popup disappeared or creator center homepage redirected)
+                        current_url = page.url
+                        modal_active = await page.locator('text=接收短信验证码').is_visible() or \
+                                       await page.locator('text=安全验证').is_visible() or \
+                                       await page.locator('text=使用原设备扫码').is_visible() or \
+                                       await page.locator('text=当前手机号').is_visible()
+                                       
+                        if "manage" in current_url or not modal_active:
+                            is_verified = True
+                            break
+                            
+                    if is_verified:
+                        if job_id:
+                            db.update_publish_job(job_id, "running")
+                        db.add_task_log(task_id, f"账号【{nickname}】: 🎉 手机端扫码安全校验通过！正在进行最终视频入库...")
+                        await asyncio.sleep(6)
+                    else:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ❌ 安全验证超时，用户未能在 120 秒内进行扫码确认，发布取消！")
+                        return False, "安全验证超时，用户未能在 120 秒内扫码确认。"
+                else:
+                    db.add_task_log(task_id, f"账号【{nickname}】: ❌ 无法切换为二维码验证模式，发布终止。")
+                    return False, "安全验证模式切换失败，无法显示二维码。"
+            else:
+                db.add_task_log(task_id, f"账号【{nickname}】: 无需安全验证，视频进入直接入库排队...")
+                await asyncio.sleep(8) # Wait for processing as usual
+                
+            # Capture updated active cookies (refreshes safety token, csrf and keep-alive headers)
+            updated_cookies = await context.cookies()
+            db.add_or_update_account(
+                nickname=nickname,
+                avatar=account.get("avatar", ""),
+                sec_uid=account["sec_uid"],
+                cookies=updated_cookies,
+                proxy=proxy,
+                status="active"
+            )
+            
+            db.add_task_log(task_id, f"账号【{nickname}】: ✅ 视频发布成功，Cookies 已自动更新！")
+            return True, ""
+            
+        except Exception as e:
+            logger.error(f"Error publishing video for account {nickname}: {e}")
+            db.add_task_log(task_id, f"账号【{nickname}】: ❌ 自动发布异常: {str(e)}")
+            return False, f"执行异常: {str(e)}"
+        finally:
+            if page:
+                await page.close()
+            if context:
+                await context.close()
+            if browser:
+                await browser.close()
