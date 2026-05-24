@@ -733,6 +733,61 @@ class DouyinBrowserManager:
                 db.add_task_log(task_id, f"账号【{nickname}】: 无需安全验证，视频进入直接入库排队...")
                 await asyncio.sleep(8) # Wait for processing as usual
                 
+            # --- START VERIFICATION CHECK ---
+            db.add_task_log(task_id, f"账号【{nickname}】: 正在导航至内容管理页核实发布结果...")
+            try:
+                # Go to content management page
+                await page.goto("https://creator.douyin.com/creator-micro/content/manage", timeout=30000, wait_until="domcontentloaded")
+                await asyncio.sleep(5)
+                await self._dismiss_modals(page, task_id)
+                
+                verification_success = False
+                verified_status = "未知"
+                
+                # Retry up to 3 times to allow platform list sync delays
+                for retry in range(3):
+                    if retry > 0:
+                        db.add_task_log(task_id, f"账号【{nickname}】: 未能在内容列表首项核实到对应视频，第 {retry} 次刷新重试中...")
+                        await page.reload(wait_until="domcontentloaded")
+                        await asyncio.sleep(4)
+                        await self._dismiss_modals(page, task_id)
+                        
+                    # Evaluate DOM search script to identify matched elements and parent status Term tags
+                    result = await page.evaluate("""(publishedTitle) => {
+                        const cleanTitle = publishedTitle.trim().substring(0, 15);
+                        const allElements = Array.from(document.querySelectorAll('div, span, p, a'));
+                        
+                        for (const el of allElements) {
+                            if (el.children.length === 0 && el.innerText && el.innerText.trim().includes(cleanTitle)) {
+                                let parent = el.parentElement;
+                                for (let depth = 0; depth < 6; depth++) {
+                                    if (!parent) break;
+                                    const text = parent.innerText;
+                                    for (const status of ["已发布", "审核中", "发布失败", "草稿", "未通过"]) {
+                                        if (text.includes(status) && !text.includes("作品列表") && !text.includes("内容管理")) {
+                                            return { title: el.innerText.trim(), status: status };
+                                        }
+                                    }
+                                    parent = parent.parentElement;
+                                }
+                                return { title: el.innerText.trim(), status: "已上传(未检测到状态)" };
+                            }
+                        }
+                        return null;
+                    }""", title)
+                    
+                    if result:
+                        verification_success = True
+                        verified_status = result["status"]
+                        db.add_task_log(task_id, f"账号【{nickname}】: 最终发布结果核实成功！作品名: 【{result['title']}】，状态标签: 【{verified_status}】")
+                        break
+                        
+                if not verification_success:
+                    db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 警告：未能在内容管理列表首项成功检索到该视频，可能因为平台系统延迟，请稍后确认。")
+            except Exception as ev:
+                db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 验证查询过程中发生异常: {str(ev)}，跳过核实。")
+            # --- END VERIFICATION CHECK ---
+
             # Capture updated active cookies (refreshes safety token, csrf and keep-alive headers)
             updated_cookies = await context.cookies()
             db.add_or_update_account(
@@ -746,7 +801,7 @@ class DouyinBrowserManager:
             
             if job_id:
                 db.update_publish_job_step(job_id, "completed", "completed")
-            db.add_task_log(task_id, f"账号【{nickname}】: ✅ 视频发布成功，Cookies 已自动更新！")
+            db.add_task_log(task_id, f"账号【{nickname}】: ✅ 视频发布与核实流程全部结束，Cookies 已自动更新！")
             return True, ""
             
         except Exception as e:
