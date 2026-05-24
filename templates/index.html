@@ -1130,6 +1130,21 @@
         let qrPollingTimer = null;
         let openTaskId = null;
 
+        function escapeHtml(value) {
+            return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#39;'
+            })[char]);
+        }
+
+        function safeImageSrc(value) {
+            const src = String(value || '');
+            return /^(https?:|data:image\/)/i.test(src) ? src : '';
+        }
+
         // Helper to generate visual steps HTML for each account's publish progress
         function generateStepperHtml(job) {
             const steps = [
@@ -1269,24 +1284,25 @@
             }
             
             container.innerHTML = accounts.map(acc => {
-                const proxyStr = acc.proxy ? acc.proxy.server : '未配置 (使用本地)';
+                const nickname = escapeHtml(acc.nickname);
+                const proxyStr = escapeHtml(acc.proxy ? acc.proxy.server : '未配置 (使用本地)');
                 const statusBadge = acc.status === 'active' 
                     ? `<span class="badge badge-active">正常活跃</span>`
                     : `<span class="badge badge-expired">登录过期</span>`;
                     
-                const avatarSrc = acc.avatar || 'https://p3-pc.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-avt-0015_3.jpeg';
+                const avatarSrc = safeImageSrc(acc.avatar) || 'https://p3-pc.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-avt-0015_3.jpeg';
                 
                 // Expose a rescan button on the card if the session has expired
                 const reloginButtonHtml = acc.status !== 'active'
-                    ? `<button class="btn btn-secondary" style="padding: 0.35rem 0.6rem; font-size: 0.72rem; width: 100%; margin-top: 0.5rem; justify-content: center;" onclick="reloginAccount('${acc.proxy ? acc.proxy.server : ''}')">🔄 重新扫码登录</button>`
+                    ? `<button class="btn btn-secondary" style="padding: 0.35rem 0.6rem; font-size: 0.72rem; width: 100%; margin-top: 0.5rem; justify-content: center;" data-proxy="${proxyStr}" onclick="reloginAccount(this.dataset.proxy)">🔄 重新扫码登录</button>`
                     : '';
                 
                 return `
                     <div class="account-card ${acc.status !== 'active' ? 'expired' : ''}">
                         <div class="card-header">
-                            <img class="avatar" src="${avatarSrc}" alt="${acc.nickname}">
+                            <img class="avatar" src="${avatarSrc}" alt="${nickname}">
                             <div class="account-details">
-                                <div class="nickname" title="${acc.nickname}">${acc.nickname}</div>
+                                <div class="nickname" title="${nickname}">${nickname}</div>
                                 ${statusBadge}
                             </div>
                         </div>
@@ -1528,12 +1544,14 @@
                 const disabledAttr = acc.status !== 'active' ? 'disabled' : '';
                 const titleText = acc.status !== 'active' ? '此账号登录已失效，无法勾选' : '';
                 const activeClass = acc.status === 'active' ? 'active' : 'expired';
+                const nickname = escapeHtml(acc.nickname);
+                const avatarSrc = safeImageSrc(acc.avatar) || 'https://p3-pc.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-avt-0015_3.jpeg';
                 
                 return `
                     <div class="select-acc-row ${activeClass}" onclick="toggleRowCheckbox(this, event)" title="${titleText}">
                         <input type="checkbox" name="select-account" value="${acc.id}" ${disabledAttr} onclick="event.stopPropagation()">
-                        <img class="mini-avatar" src="${acc.avatar || 'https://p3-pc.douyinpic.com/aweme/100x100/aweme-avatar/tos-cn-avt-0015_3.jpeg'}" alt="">
-                        <span class="mini-name">${acc.nickname}</span>
+                        <img class="mini-avatar" src="${avatarSrc}" alt="">
+                        <span class="mini-name">${nickname}</span>
                         ${acc.status !== 'active' ? '<span style="font-size: 0.72rem; color: var(--error);">失效</span>' : ''}
                     </div>
                 `;
@@ -1695,6 +1713,9 @@
             
             container.innerHTML = tasks.map(task => {
                 const statusClass = `task-${task.status}`;
+                const taskTitle = escapeHtml(task.title);
+                const videoName = escapeHtml(task.video_name);
+                const taskLogs = escapeHtml(task.logs || '等待后台线程处理入库日志...');
                 let statusLabel = '排队中';
                 if (task.status === 'running') statusLabel = '正在分发';
                 if (task.status === 'completed') statusLabel = '分发完成';
@@ -1702,18 +1723,22 @@
                 
                 // Account jobs summaries
                 const jobsSummary = task.jobs.map(job => {
+                    const accountName = escapeHtml(job.account_name);
+                    const errorMsg = escapeHtml(job.error_msg || '未知错误');
                     let jobBadge = `<span style="color: var(--text-muted)">⏳ 挂起</span>`;
                     if (job.status === 'running') jobBadge = `<span style="color: var(--secondary); animation: pulseText 1s infinite alternate;">⚙️ 分发中</span>`;
                     if (job.status === 'completed') jobBadge = `<span style="color: var(--success)">✅ 成功</span>`;
-                    if (job.status === 'failed') jobBadge = `<span style="color: var(--error)" title="${job.error_msg || '未知错误'}">❌ 失败</span>`;
+                    if (job.status === 'failed') jobBadge = `<span style="color: var(--error)" title="${errorMsg}">❌ 失败</span>`;
                     if (job.status === 'waiting_verification') {
                         jobBadge = `<span style="color: var(--warning); cursor: pointer; animation: pulseText 1s infinite alternate; font-weight: 600;" onclick="event.stopPropagation(); openVerificationModal('${job.error_msg}')">🔑 待扫码验证 (点击)</span>`;
                     }
-                    return `<span style="font-size: 0.8rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05); padding: 0.2rem 0.5rem; border-radius: 6px; display: inline-flex; gap: 0.4rem; align-items: center;">${job.account_name}: ${jobBadge}</span>`;
+                    return `<span style="font-size: 0.8rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05); padding: 0.2rem 0.5rem; border-radius: 6px; display: inline-flex; gap: 0.4rem; align-items: center;">${accountName}: ${jobBadge}</span>`;
                 }).join(' ');
 
                 // Build Visual Stepper HTML for each job inside the log drawer
                 const jobVisualizersHtml = task.jobs.map(job => {
+                    const accountName = escapeHtml(job.account_name);
+                    const errorMsg = escapeHtml(job.error_msg || '未知执行异常');
                     let statusLabelText = '⏳ 准备排队中';
                     let statusColor = 'var(--text-muted)';
                     if (job.status === 'running') {
@@ -1725,7 +1750,7 @@
                         statusColor = 'var(--success)';
                     }
                     if (job.status === 'failed') {
-                        statusLabelText = `❌ 失败: ${job.error_msg || '未知执行异常'}`;
+                        statusLabelText = `❌ 失败: ${errorMsg}`;
                         statusColor = 'var(--error)';
                     }
                     if (job.status === 'waiting_verification') {
@@ -1738,7 +1763,7 @@
                             <div class="job-account-info">
                                 <div class="job-account-name">
                                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--secondary);"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
-                                    ${job.account_name}
+                                    ${accountName}
                                 </div>
                                 <div class="job-status-text" style="color: ${statusColor};">
                                     ${statusLabelText}
@@ -1755,9 +1780,9 @@
                     <div class="task-row">
                         <div class="task-summary" onclick="toggleLogsDrawer(${task.id})">
                             <div class="task-info">
-                                <div class="task-title">${task.title}</div>
+                                <div class="task-title">${taskTitle}</div>
                                 <div class="task-meta">
-                                    <span>🎬 视频源: ${task.video_name}</span>
+                                    <span>🎬 视频源: ${videoName}</span>
                                     <span>📅 挂载时间: ${formatDate(task.created_at)}</span>
                                     <span>👥 分发矩阵: ${task.accounts_count} 个账号</span>
                                 </div>
@@ -1774,7 +1799,7 @@
                             <div class="stepper-section">
                                 ${jobVisualizersHtml}
                             </div>
-                            <div class="log-terminal" id="terminal-${task.id}">${task.logs || '等待后台线程处理入库日志...'}</div>
+                            <div class="log-terminal" id="terminal-${task.id}">${taskLogs}</div>
                         </div>
                     </div>
                 `;

@@ -1,7 +1,6 @@
 import os
 import sys
 import uuid
-import shutil
 import asyncio
 import logging
 from contextlib import asynccontextmanager
@@ -28,6 +27,15 @@ logger = logging.getLogger("DouyinWebPublisher")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES_DIR = os.path.join(BASE_DIR, "templates")
 UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(1024 * 1024 * 1024)))
+ALLOWED_VIDEO_EXTENSIONS = {".mp4"}
+ALLOWED_VIDEO_CONTENT_TYPES = {"video/mp4", "application/octet-stream"}
+DEFAULT_ALLOWED_ORIGINS = "http://127.0.0.1:8000,http://localhost:8000"
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED_ORIGINS).split(",")
+    if origin.strip()
+]
 
 os.makedirs(TEMPLATES_DIR, exist_ok=True)
 os.makedirs(UPLOADS_DIR, exist_ok=True)
@@ -54,7 +62,7 @@ app = FastAPI(
 # Enable CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -400,22 +408,45 @@ async def publish_video_bulk(
     if not account_ids:
         raise HTTPException(status_code=400, detail="至少需要选择一个账号发布视频")
         
+    title = title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="视频标题/简介不能为空")
         
     # Save uploaded file
-    file_ext = os.path.splitext(video.filename)[1] or ".mp4"
+    original_filename = os.path.basename(video.filename or "upload.mp4")
+    file_ext = os.path.splitext(original_filename)[1].lower() or ".mp4"
+    if file_ext not in ALLOWED_VIDEO_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="仅支持 MP4 视频文件")
+    if video.content_type and video.content_type not in ALLOWED_VIDEO_CONTENT_TYPES:
+        raise HTTPException(status_code=400, detail="上传文件类型必须为 MP4 视频")
+
     temp_filename = f"{uuid.uuid4().hex}{file_ext}"
     temp_path = os.path.join(UPLOADS_DIR, temp_filename)
     
     try:
+        uploaded_bytes = 0
         with open(temp_path, "wb") as buffer:
-            shutil.copyfileobj(video.file, buffer)
+            while True:
+                chunk = await video.read(1024 * 1024)
+                if not chunk:
+                    break
+                uploaded_bytes += len(chunk)
+                if uploaded_bytes > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="视频文件超出最大上传限制")
+                buffer.write(chunk)
+    except HTTPException:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        raise
     except Exception as e:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
         raise HTTPException(status_code=500, detail=f"保存上传视频失败: {str(e)}")
+    finally:
+        await video.close()
         
     # Create SQLite entries
-    task_id = db.create_publish_task(video.filename, title, len(account_ids))
+    task_id = db.create_publish_task(original_filename, title, len(account_ids))
     for aid in account_ids:
         acc = db.get_account(aid)
         acc_name = acc["nickname"] if acc else f"未知账户(ID:{aid})"
@@ -446,4 +477,4 @@ async def get_task_details(task_id: int):
 if __name__ == "__main__":
     import uvicorn
     # Disable reload on Windows for stability under ProactorEventLoop and Playwright processes
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")))

@@ -18,6 +18,10 @@ ENV/
 
 # User Uploaded Videos or Temp files
 uploads/
+
+# Browser automation state and login secrets
+.profiles/
+.storage_states/
 视频.mp4
 
 # OS generated files
