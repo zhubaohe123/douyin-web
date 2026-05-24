@@ -214,7 +214,11 @@ async def check_account_status(account_id: int):
     
     try:
         from playwright_stealth import Stealth
-        browser = await browser_manager.playwright.chromium.launch(headless=False, args=launch_args)
+        browser = await browser_manager.playwright.chromium.launch(
+            headless=False,
+            args=launch_args,
+            ignore_default_args=["--enable-automation"]
+        )
         context = await browser.new_context(**context_args)
         await context.add_init_script(FINGERPRINT_NOISE_JS)
         page = await context.new_page()
@@ -222,8 +226,21 @@ async def check_account_status(account_id: int):
         await Stealth().apply_stealth_async(page)
         await context.add_cookies(cookies)
         
-        # Navigate to creator portal to test session validity
-        await page.goto("https://creator.douyin.com/creator-micro/content/upload", timeout=15000, wait_until="domcontentloaded")
+        # Navigate to creator portal to test session validity with retry
+        nav_success = False
+        for attempt in range(1, 3):
+            try:
+                await page.goto("https://creator.douyin.com/creator-micro/content/upload", timeout=15000, wait_until="domcontentloaded")
+                nav_success = True
+                break
+            except Exception as ne:
+                logger.warning(f"Health check navigation attempt {attempt} failed for account {account['nickname']}: {ne}")
+                if attempt < 2:
+                    await asyncio.sleep(2)
+                    
+        if not nav_success:
+            raise Exception("导航至创作者中心测试页面超时，可能存在网络故障或被平台风控阻断")
+            
         await asyncio.sleep(2)
         
         current_url = page.url
@@ -238,6 +255,20 @@ async def check_account_status(account_id: int):
             
     except Exception as e:
         logger.error(f"Error checking cookies status for account {account['nickname']}: {e}")
+        # Even if navigation fails/times out, check if the URL is redirected to login or login selectors are visible
+        is_expired = False
+        try:
+            if page and not page.is_closed():
+                current_url = page.url
+                if "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible():
+                    is_expired = True
+        except Exception:
+            pass
+            
+        if is_expired:
+            db.update_account_status(account_id, "expired")
+            return {"status": "expired", "message": "检测发生异常但判定登录Cookies已失效"}
+            
         return {"status": "unknown", "message": f"检测发生异常: {str(e)}"}
     finally:
         if page:

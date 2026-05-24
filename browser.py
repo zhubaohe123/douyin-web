@@ -452,6 +452,60 @@ class DouyinBrowserManager:
             except Exception as ex:
                 logger.debug(f"Dismiss modal error for text '{text}': {ex}")
 
+    async def _detect_and_wait_for_captcha(self, page: Page, task_id: int, nickname: str, timeout_sec: int = 90) -> bool:
+        """
+        检测页面是否弹出滑块验证码或安全验证。如果检测到，则暂停任务，并在日志中提醒用户手动完成，
+        然后在后台以 2 秒间隔轮询，直到验证码消失或超时。
+        """
+        captcha_selectors = [
+            '#captcha-sdk',
+            '.captcha_container',
+            'div[class*="captcha"]',
+            'div[id*="captcha"]',
+            'iframe[src*="captcha"]',
+            'text=拖动下方滑块',
+            'text=点击每个',
+            'text=安全验证',
+            'text=请完成下方验证'
+        ]
+        
+        is_captcha_visible = False
+        detected_selector = ""
+        for selector in captcha_selectors:
+            try:
+                el = page.locator(selector).first
+                if await el.count() > 0 and await el.is_visible():
+                    is_captcha_visible = True
+                    detected_selector = selector
+                    break
+            except Exception:
+                continue
+                
+        if not is_captcha_visible:
+            return False
+            
+        db.add_task_log(task_id, f"⚠️ 账号【{nickname}】: ⚡ 检测到人机验证/滑动拼图弹出！请立刻在弹出的 Chrome 浏览器窗口中手动完成验证。系统将挂起并等待您的操作...")
+        
+        # Poll to wait for the captcha to disappear
+        for sec in range(0, timeout_sec, 2):
+            await asyncio.sleep(2)
+            still_visible = False
+            for selector in captcha_selectors:
+                try:
+                    el = page.locator(selector).first
+                    if await el.count() > 0 and await el.is_visible():
+                        still_visible = True
+                        break
+                except Exception:
+                    continue
+            if not still_visible:
+                db.add_task_log(task_id, f"🎉 账号【{nickname}】: 检测到验证码已消失，系统正在继续执行...")
+                return True
+                
+        # If we reach here, it timed out
+        db.add_task_log(task_id, f"❌ 账号【{nickname}】: 人机验证码超时未完成（限时 {timeout_sec} 秒），发布任务已中断。")
+        raise Exception("人机验证/滑动拼图超时未完成")
+
     # --- VIDEO PUBLISHING AUTOMATION ---
 
     async def publish_video(self, account_id: int, video_path: str, title: str, task_id: int) -> Tuple[bool, str]:
@@ -511,7 +565,11 @@ class DouyinBrowserManager:
             else:
                 db.add_task_log(task_id, f"账号【{nickname}】: 未配置代理，使用本地网络出口")
                 
-            browser = await self.playwright.chromium.launch(headless=False, args=launch_args)
+            browser = await self.playwright.chromium.launch(
+                headless=False,
+                args=launch_args,
+                ignore_default_args=["--enable-automation"]
+            )
             context = await browser.new_context(**context_args)
             await context.add_init_script(FINGERPRINT_NOISE_JS)
             page = await context.new_page()
@@ -523,13 +581,30 @@ class DouyinBrowserManager:
             await context.add_cookies(cookies)
             db.add_task_log(task_id, f"账号【{nickname}】: 已成功注入登录 Cookies")
             
-            # Navigate to Douyin Creator upload page
+            # Navigate to Douyin Creator upload page with retry
             if job_id:
                 db.update_publish_job_step(job_id, "navigating")
             db.add_task_log(task_id, f"账号【{nickname}】: 正在导航至创作者中心上传页面...")
-            await page.goto("https://creator.douyin.com/creator-micro/content/upload", timeout=45000, wait_until="domcontentloaded")
+            
+            nav_success = False
+            for attempt in range(1, 4):
+                try:
+                    await page.goto("https://creator.douyin.com/creator-micro/content/upload", timeout=45000, wait_until="domcontentloaded")
+                    nav_success = True
+                    break
+                except Exception as ne:
+                    db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 页面加载尝试第 {attempt} 次失败: {str(ne)}")
+                    if attempt < 3:
+                        await asyncio.sleep(3)
+                        
+            if not nav_success:
+                raise Exception("导航至创作者中心上传页面超时或失败，请检查网络或代理连接")
+                
             await asyncio.sleep(4)
             await self._dismiss_modals(page, task_id)
+            
+            # Check for early captcha slider
+            await self._detect_and_wait_for_captcha(page, task_id, nickname)
             
             # Check for redirect to login page (which indicates expired cookies)
             current_url = page.url
@@ -561,6 +636,17 @@ class DouyinBrowserManager:
             upload_success = False
             for i in range(120): # Max 2 minutes wait
                 await asyncio.sleep(2)
+                
+                # Check for cookie expiration mid-upload
+                current_url = page.url
+                if "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible():
+                    db.add_task_log(task_id, f"账号【{nickname}】: ❌ 视频上传过程中检测到 Cookies 已过期或失效！")
+                    db.update_account_status(account_id, "expired")
+                    return False, "视频上传过程中 Cookies 失效，请重新登录"
+                    
+                # Detect and wait for any slide captcha during upload
+                await self._detect_and_wait_for_captcha(page, task_id, nickname)
+                
                 # Check for "上传成功" or "100%" or check if form editor appears
                 page_text = await page.content()
                 if "上传成功" in page_text or "上传已完成" in page_text or "发布" in page_text and "简介" in page_text:
@@ -638,6 +724,9 @@ class DouyinBrowserManager:
                 
             await self._click_humanlike(page, publish_btn)
             db.add_task_log(task_id, f"账号【{nickname}】: 已点击发布按钮，正在检测安全验证状态...")
+            
+            # Detect and wait for any slide captcha that appears after clicking Publish
+            await self._detect_and_wait_for_captcha(page, task_id, nickname)
             
             # Wait up to 5 seconds to check if a security verification pop-up appears
             is_verified = True
@@ -806,8 +895,24 @@ class DouyinBrowserManager:
             
         except Exception as e:
             logger.error(f"Error publishing video for account {nickname}: {e}")
-            db.add_task_log(task_id, f"账号【{nickname}】: ❌ 自动发布异常: {str(e)}")
-            return False, f"执行异常: {str(e)}"
+            
+            # Check if the failure was actually due to cookie expiration
+            is_expired = False
+            try:
+                if page and not page.is_closed():
+                    current_url = page.url
+                    if "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible():
+                        is_expired = True
+            except Exception:
+                pass
+                
+            if is_expired:
+                db.add_task_log(task_id, f"账号【{nickname}】: ❌ 发布异常中检测到登录已失效！Cookies 已过期或被平台风控强制下线。")
+                db.update_account_status(account_id, "expired")
+                return False, "登录已失效，请重新扫码登录"
+            else:
+                db.add_task_log(task_id, f"账号【{nickname}】: ❌ 自动发布异常 (可能触发平台限制或网络错误): {str(e)}")
+                return False, f"执行异常: {str(e)}"
         finally:
             if page:
                 await page.close()
