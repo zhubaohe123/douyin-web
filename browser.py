@@ -162,12 +162,10 @@ class DouyinBrowserManager:
             "--disable-features=IsolateOrigins,site-per-process"
         ]
         
-        # Launch browser (headless=False to support solving sliding puzzle verifications)
-        browser = await self.playwright.chromium.launch(
-            headless=False,
-            args=launch_args
-        )
-        
+        # Create temp profile directory
+        profile_dir = os.path.join(os.getcwd(), ".profiles", f"temp_login_{session_id}")
+        os.makedirs(profile_dir, exist_ok=True)
+
         # Bind proxy if provided
         context_args = {
             "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
@@ -178,16 +176,22 @@ class DouyinBrowserManager:
         if proxy and proxy.get("server"):
             context_args["proxy"] = proxy
             
-        context = await browser.new_context(**context_args)
+        # Launch browser with persistent context (headless=False to support solving sliding puzzle verifications)
+        context = await self.playwright.chromium.launch_persistent_context(
+            user_data_dir=profile_dir,
+            headless=False,
+            args=launch_args,
+            ignore_default_args=["--enable-automation"],
+            **context_args
+        )
         await context.add_init_script(FINGERPRINT_NOISE_JS)
-        page = await context.new_page()
+        page = context.pages[0] if context.pages else await context.new_page()
         
         # Apply stealth to look realistic
         await Stealth().apply_stealth_async(page)
         
         # Save session references
         self.active_sessions[session_id] = {
-            "browser": browser,
             "context": context,
             "page": page,
             "proxy": proxy,
@@ -389,6 +393,20 @@ class DouyinBrowserManager:
                 # Close browser session
                 await self.close_session(session_id)
                 logger.info(f"Account '{nickname}' (ID: {account_id}) saved and active!")
+                
+                # Rename the temporary profile to permanent profile
+                try:
+                    import shutil
+                    temp_dir = os.path.join(os.getcwd(), ".profiles", f"temp_login_{session_id}")
+                    permanent_dir = os.path.join(os.getcwd(), ".profiles", f"profile_{account_id}")
+                    if os.path.exists(permanent_dir):
+                        shutil.rmtree(permanent_dir)
+                    if os.path.exists(temp_dir):
+                        os.rename(temp_dir, permanent_dir)
+                        logger.info(f"Profile directory renamed from temp_login_{session_id} to profile_{account_id}")
+                except Exception as dir_err:
+                    logger.error(f"Failed to rename profile directory: {dir_err}")
+                    
                 return {"status": "success", "nickname": nickname, "avatar": avatar}
                 
             # Check if QR code has expired on page
@@ -417,9 +435,13 @@ class DouyinBrowserManager:
         if session_id in self.active_sessions:
             session = self.active_sessions[session_id]
             try:
-                await session["page"].close()
-                await session["context"].close()
-                await session["browser"].close()
+                if "page" in session and session["page"]:
+                    await session["page"].close()
+            except Exception:
+                pass
+            try:
+                if "context" in session and session["context"]:
+                    await session["context"].close()
             except Exception:
                 pass
             del self.active_sessions[session_id]
@@ -565,21 +587,41 @@ class DouyinBrowserManager:
             else:
                 db.add_task_log(task_id, f"账号【{nickname}】: 未配置代理，使用本地网络出口")
                 
-            browser = await self.playwright.chromium.launch(
-                headless=False,
-                args=launch_args,
-                ignore_default_args=["--enable-automation"]
-            )
-            context = await browser.new_context(**context_args)
+            # Create user data profile directory for this account
+            profile_dir = os.path.join(os.getcwd(), ".profiles", f"profile_{account_id}")
+            os.makedirs(profile_dir, exist_ok=True)
+            
+            # Launch persistent context with retry on lock
+            context = None
+            for attempt in range(1, 4):
+                try:
+                    context = await self.playwright.chromium.launch_persistent_context(
+                        user_data_dir=profile_dir,
+                        headless=False,
+                        args=launch_args,
+                        ignore_default_args=["--enable-automation"],
+                        **context_args
+                    )
+                    break
+                except Exception as le:
+                    if "lock" in str(le).lower() or "use" in str(le).lower() or "close" in str(le).lower():
+                        db.add_task_log(task_id, f"⚠️ 账号【{nickname}】: 个人数据目录被锁定，正在重试启动浏览器 (第 {attempt} 次)...")
+                        await asyncio.sleep(2)
+                    else:
+                        raise le
+                        
+            if not context:
+                raise Exception("个人数据目录已被锁定，请确保没有其他发布或健康检测任务正在运行。")
+                
             await context.add_init_script(FINGERPRINT_NOISE_JS)
-            page = await context.new_page()
+            page = context.pages[0] if context.pages else await context.new_page()
             
             # Apply stealth
             await Stealth().apply_stealth_async(page)
             
             # Load account cookies
             await context.add_cookies(cookies)
-            db.add_task_log(task_id, f"账号【{nickname}】: 已成功注入登录 Cookies")
+            db.add_task_log(task_id, f"账号【{nickname}】: 已成功注入登录 Cookies 并挂载本地 Browser Profile 缓存")
             
             # Navigate to Douyin Creator upload page with retry
             if job_id:
@@ -914,9 +956,13 @@ class DouyinBrowserManager:
                 db.add_task_log(task_id, f"账号【{nickname}】: ❌ 自动发布异常 (可能触发平台限制或网络错误): {str(e)}")
                 return False, f"执行异常: {str(e)}"
         finally:
-            if page:
-                await page.close()
-            if context:
-                await context.close()
-            if browser:
-                await browser.close()
+            try:
+                if page:
+                    await page.close()
+            except Exception:
+                pass
+            try:
+                if context:
+                    await context.close()
+            except Exception:
+                pass

@@ -208,20 +208,38 @@ async def check_account_status(account_id: int):
     if proxy and proxy.get("server"):
         context_args["proxy"] = proxy
         
-    browser = None
     context = None
     page = None
     
     try:
         from playwright_stealth import Stealth
-        browser = await browser_manager.playwright.chromium.launch(
-            headless=False,
-            args=launch_args,
-            ignore_default_args=["--enable-automation"]
-        )
-        context = await browser.new_context(**context_args)
+        profile_dir = os.path.join(os.getcwd(), ".profiles", f"profile_{account_id}")
+        os.makedirs(profile_dir, exist_ok=True)
+        
+        # Launch persistent context with retry on lock
+        context = None
+        for attempt in range(1, 4):
+            try:
+                context = await browser_manager.playwright.chromium.launch_persistent_context(
+                    user_data_dir=profile_dir,
+                    headless=False,
+                    args=launch_args,
+                    ignore_default_args=["--enable-automation"],
+                    **context_args
+                )
+                break
+            except Exception as le:
+                if "lock" in str(le).lower() or "use" in str(le).lower() or "close" in str(le).lower():
+                    logger.warning(f"Profile directory for account ID {account_id} is locked, retrying launch (attempt {attempt})...")
+                    await asyncio.sleep(2)
+                else:
+                    raise le
+                    
+        if not context:
+            raise Exception("个人数据目录已被锁定，请确保没有其他发布或健康检测任务正在运行。")
+            
         await context.add_init_script(FINGERPRINT_NOISE_JS)
-        page = await context.new_page()
+        page = context.pages[0] if context.pages else await context.new_page()
         
         await Stealth().apply_stealth_async(page)
         await context.add_cookies(cookies)
@@ -271,12 +289,16 @@ async def check_account_status(account_id: int):
             
         return {"status": "unknown", "message": f"检测发生异常: {str(e)}"}
     finally:
-        if page:
-            await page.close()
-        if context:
-            await context.close()
-        if browser:
-            await browser.close()
+        try:
+            if page:
+                await page.close()
+        except Exception:
+            pass
+        try:
+            if context:
+                await context.close()
+        except Exception:
+            pass
 
 @app.post("/api/accounts/check-status-all")
 async def check_all_accounts_status():
