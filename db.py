@@ -78,6 +78,14 @@ def init_db():
         cursor.execute("ALTER TABLE publish_tasks ADD COLUMN settings TEXT DEFAULT '{}'")
     except sqlite3.OperationalError:
         pass  # Column already exists
+
+    # Create system_config table
+    cursor.execute("""
+    CREATE TABLE IF NOT EXISTS system_config (
+        key TEXT PRIMARY KEY,
+        value TEXT
+    )
+    """)
         
     conn.commit()
     conn.close()
@@ -301,6 +309,30 @@ def get_publish_task(task_id: int) -> Optional[Dict[str, Any]]:
             task["jobs"] = [dict(j) for j in cursor.fetchall()]
             return task
         return None
+    finally:
+        conn.close()
+def get_system_config(key: str, default: str = "") -> str:
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("SELECT value FROM system_config WHERE key = ?", (key,))
+        row = cursor.fetchone()
+        if row:
+            return row[0]
+        return default
+    finally:
+        conn.close()
+
+def set_system_config(key: str, value: str):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+        INSERT INTO system_config (key, value)
+        VALUES (?, ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        """, (key, value))
+        conn.commit()
     finally:
         conn.close()
 

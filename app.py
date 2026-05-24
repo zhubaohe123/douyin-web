@@ -413,29 +413,98 @@ async def get_login_status(session_id: str):
     status = await browser_manager.check_login_status(session_id)
     return JSONResponse(content=status)
 
+class AIConfigSaveRequest(BaseModel):
+    ai_optimize_provider: str
+    ai_optimize_key: Optional[str] = ""
+    ai_optimize_base_url: Optional[str] = ""
+    ai_optimize_model: Optional[str] = ""
+    ai_vision_provider: str
+    ai_vision_key: Optional[str] = ""
+    ai_vision_base_url: Optional[str] = ""
+    ai_vision_model: Optional[str] = ""
+
+@app.get("/api/config")
+async def get_config():
+    """Fetches system-level AI configuration."""
+    return {
+        "ai_optimize_provider": db.get_system_config("ai_optimize_provider", "duckduckgo"),
+        "ai_optimize_key": db.get_system_config("ai_optimize_key", ""),
+        "ai_optimize_base_url": db.get_system_config("ai_optimize_base_url", ""),
+        "ai_optimize_model": db.get_system_config("ai_optimize_model", ""),
+        "ai_vision_provider": db.get_system_config("ai_vision_provider", "local_mock"),
+        "ai_vision_key": db.get_system_config("ai_vision_key", ""),
+        "ai_vision_base_url": db.get_system_config("ai_vision_base_url", ""),
+        "ai_vision_model": db.get_system_config("ai_vision_model", "")
+    }
+
+@app.post("/api/config")
+async def save_config(config: AIConfigSaveRequest):
+    """Saves system-level AI configuration."""
+    db.set_system_config("ai_optimize_provider", config.ai_optimize_provider)
+    db.set_system_config("ai_optimize_key", config.ai_optimize_key or "")
+    db.set_system_config("ai_optimize_base_url", config.ai_optimize_base_url or "")
+    db.set_system_config("ai_optimize_model", config.ai_optimize_model or "")
+    db.set_system_config("ai_vision_provider", config.ai_vision_provider)
+    db.set_system_config("ai_vision_key", config.ai_vision_key or "")
+    db.set_system_config("ai_vision_base_url", config.ai_vision_base_url or "")
+    db.set_system_config("ai_vision_model", config.ai_vision_model or "")
+    return {"success": True, "message": "AI配置已成功保存！"}
+
+@app.post("/api/ai_analyze_video")
+async def ai_analyze_video(video: UploadFile = File(...)):
+    """
+    Accepts video file, extracts keyframes, runs multimodal vision analysis,
+    and returns autofill data (title, description, tags).
+    """
+    original_filename = os.path.basename(video.filename or "upload.mp4")
+    file_ext = os.path.splitext(original_filename)[1].lower() or ".mp4"
+    if file_ext not in ALLOWED_VIDEO_EXTENSIONS:
+        raise HTTPException(status_code=400, detail="仅支持 MP4 视频文件")
+        
+    temp_filename = f"temp_analyze_{uuid.uuid4().hex}{file_ext}"
+    temp_path = os.path.join(UPLOADS_DIR, temp_filename)
+    
+    try:
+        # Save temp video file
+        with open(temp_path, "wb") as buffer:
+            while True:
+                chunk = await video.read(1024 * 1024)
+                if not chunk:
+                    break
+                buffer.write(chunk)
+    except Exception as e:
+        if os.path.exists(temp_path):
+            os.remove(temp_path)
+        raise HTTPException(status_code=500, detail=f"保存临时视频失败: {str(e)}")
+    finally:
+        await video.close()
+        
+    try:
+        import ai_helper
+        analysis_result = await ai_helper.run_video_analysis(temp_path)
+        return {"success": True, **analysis_result}
+    except Exception as e:
+        logger.error(f"AI video analysis failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if os.path.exists(temp_path):
+            try:
+                os.remove(temp_path)
+            except Exception:
+                pass
+
 @app.post("/api/ai_optimize_text")
 async def ai_optimize_text(request: AIOptimizeRequest):
     """
-    Uses DuckDuckGo's free AI chat to optimize the video description.
+    Uses the configured copywriting AI engine to optimize the video description.
     """
     if not request.text or not request.text.strip():
         raise HTTPException(status_code=400, detail="原始文案不能为空")
         
-    prompt = f"""你是一个资深的抖音爆款操盘手。请将用户的简单描述扩写为具有‘网感’的抖音视频文案，适当加入 emoji，并在末尾添加 3-5 个热门相关话题（带 # 号）。
-    要求：
-    1. 直接输出最终的文案内容，不要包含任何如“好的”、“这是优化后的文案”等废话解释。
-    2. 不要使用引号包裹回复。
-    3. 风格必须吸引眼球、能够引发用户共鸣或好奇心。
-    
-    用户的原始描述是：
-    {request.text}"""
-    
     try:
-        # Using DDGS().chat, which defaults to gpt-4o-mini
-        result = DDGS().chat(prompt, model="gpt-4o-mini")
-        if not result:
-            raise Exception("AI 返回空结果")
-        return {"success": True, "optimized_text": result.strip()}
+        import ai_helper
+        result = await ai_helper.run_text_optimize(request.text)
+        return {"success": True, "optimized_text": result}
     except Exception as e:
         logger.error(f"AI Optimization Error: {e}")
         raise HTTPException(status_code=500, detail=f"AI 优化请求失败: {str(e)}")

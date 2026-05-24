@@ -1157,6 +1157,35 @@
             color: var(--text-muted);
             margin-top: 2px;
         }
+
+        /* Activity campaign cards styles */
+        .activity-card {
+            border: 1px solid rgba(255, 255, 255, 0.06);
+            transition: all 0.2s ease-in-out;
+        }
+        .activity-card:hover {
+            border-color: var(--secondary);
+            background: rgba(0, 243, 255, 0.05) !important;
+            transform: translateY(-2px);
+        }
+        .activity-card:active {
+            transform: translateY(0);
+        }
+
+        /* Cover preview cards styles */
+        .cover-preview-box:hover {
+            border-color: var(--secondary) !important;
+            background: rgba(0, 243, 255, 0.03) !important;
+            transform: scale(1.02);
+        }
+        .cover-keyframe-card {
+            border: 2px solid transparent;
+            transition: all 0.2s ease-in-out;
+        }
+        .cover-keyframe-card:hover {
+            border-color: rgba(0, 243, 255, 0.5) !important;
+            transform: scale(1.02);
+        }
     </style>
 </head>
 <body>
@@ -1192,6 +1221,10 @@
             <button class="nav-btn" onclick="switchPanel('logs', this)">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                 发布日志监控
+            </button>
+            <button class="nav-btn" onclick="switchPanel('ai-config', this)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+                ⚙️ AI 接口配置
             </button>
         </aside>
         
@@ -1243,6 +1276,11 @@
                                 </div>
                             </div>
                             <input type="file" id="video-input" accept="video/mp4" style="display: none" onchange="handleFileSelect(this)">
+                            <div style="display: flex; margin-top: 0.75rem;">
+                                <button type="button" class="btn" id="btn-video-ai-analyze" onclick="analyzeVideoWithAI()" style="flex: 1; height: 38px; display: none; align-items: center; justify-content: center; gap: 0.5rem; background: linear-gradient(135deg, var(--secondary), #00b8ff); border: none; box-shadow: 0 0 10px rgba(0, 243, 255, 0.2); font-size: 0.85rem; font-weight: 600;">
+                                    🔍 AI 视频智能识别并自动填写标题和简介
+                                </button>
+                            </div>
                         </div>
                         
                         <!-- Title Card -->
@@ -1270,6 +1308,25 @@
                             </div>
                         </div>
 
+                        <!-- Official Activity Card -->
+                        <div class="input-group">
+                            <span class="input-label">🎏 关联官方挑战赛/活动 (点击自动插入到描述中)</span>
+                            <div class="activity-cards-container" style="display: flex; gap: 0.75rem; margin-bottom: 0.5rem; overflow-x: auto; padding: 0.25rem 0;">
+                                <div class="activity-card" onclick="selectActivity('今天左手戴了啥')" style="flex: 1; min-width: 150px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); padding: 0.5rem 0.75rem; border-radius: 8px; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 5px rgba(0,0,0,0.2);">
+                                    <div style="font-size: 0.8rem; font-weight: 600; color: #fff; margin-bottom: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">#今天左手戴了啥</div>
+                                    <div style="font-size: 0.7rem; color: var(--secondary);">🔥 挑战赛热度: 275w</div>
+                                </div>
+                                <div class="activity-card" onclick="selectActivity('晒夏日绿意')" style="flex: 1; min-width: 150px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); padding: 0.5rem 0.75rem; border-radius: 8px; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 5px rgba(0,0,0,0.2);">
+                                    <div style="font-size: 0.8rem; font-weight: 600; color: #fff; margin-bottom: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">#晒夏日绿意</div>
+                                    <div style="font-size: 0.7rem; color: var(--secondary);">🔥 挑战赛热度: 244w</div>
+                                </div>
+                                <div class="activity-card" onclick="selectActivity('蓝调时刻值得记录')" style="flex: 1; min-width: 150px; background: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); padding: 0.5rem 0.75rem; border-radius: 8px; cursor: pointer; transition: all 0.2s; box-shadow: 0 2px 5px rgba(0,0,0,0.2);">
+                                    <div style="font-size: 0.8rem; font-weight: 600; color: #fff; margin-bottom: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">#蓝调时刻值得记录</div>
+                                    <div style="font-size: 0.7rem; color: var(--secondary);">🔥 挑战赛热度: 246w</div>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Advanced Settings Accordion Card -->
                         <div class="advanced-settings-card">
                             <div class="settings-card-title">
@@ -1277,33 +1334,74 @@
                                 <span>高级发布选项配置（对齐创作者平台）</span>
                             </div>
 
-                            <!-- Row 1: Cover and Collection -->
-                            <div class="settings-row">
-                                <div class="setting-item">
-                                    <span class="setting-label">🖼️ 自定义封面设置</span>
-                                    <div class="cover-upload-area">
-                                        <div class="cover-preview-box" id="cover-preview-wrapper" onclick="document.getElementById('cover-image-input').click()">
-                                            <div class="placeholder" id="cover-placeholder">➕</div>
-                                            <img id="cover-preview-img" style="display: none;">
+                            <!-- Row 1: Cover Settings (Full Width Grid) -->
+                            <div class="settings-row" style="grid-template-columns: 1fr;">
+                                <div class="setting-item" style="grid-column: 1 / -1;">
+                                    <span class="setting-label">🖼️ 设置作品封面 (支持本地上传或 AI 推荐关键帧)</span>
+                                    
+                                    <div style="display: flex; flex-direction: column; gap: 0.75rem;">
+                                        <div style="display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-start;">
+                                            <!-- 本地横封面 4:3 Card -->
+                                            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.25rem;">
+                                                <div class="cover-preview-box" id="cover-preview-43" onclick="document.getElementById('cover-image-input').click()" style="width: 140px; aspect-ratio: 4/3; background: rgba(255,255,255,0.02); border: 1.5px dashed rgba(255,255,255,0.1); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s; position: relative; overflow: hidden;">
+                                                    <span id="placeholder-43" style="font-size: 1.25rem; margin-bottom: 0.2rem;">🖼️</span>
+                                                    <span style="font-size: 0.7rem; color: var(--text-muted)">选择横封面 4:3</span>
+                                                    <img id="img-preview-43" style="position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover; display: none;">
+                                                </div>
+                                            </div>
+
+                                            <!-- 本地竖封面 3:4 Card -->
+                                            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.25rem;">
+                                                <div class="cover-preview-box" id="cover-preview-34" onclick="document.getElementById('cover-image-input').click()" style="width: 105px; aspect-ratio: 3/4; background: rgba(255,255,255,0.02); border: 1.5px dashed rgba(255,255,255,0.1); border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s; position: relative; overflow: hidden;">
+                                                    <span id="placeholder-34" style="font-size: 1.25rem; margin-bottom: 0.2rem;">🖼️</span>
+                                                    <span style="font-size: 0.7rem; color: var(--text-muted)">选择竖封面 3:4</span>
+                                                    <img id="img-preview-34" style="position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover; display: none;">
+                                                </div>
+                                            </div>
+
+                                            <!-- Divider line -->
+                                            <div style="width: 1px; height: 100px; background: rgba(255,255,255,0.1); margin: 0 0.5rem; align-self: center;"></div>
+
+                                            <!-- AI推荐封面 1 -->
+                                            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.25rem;">
+                                                <div class="cover-keyframe-card" onclick="selectKeyframeAsCover(0)" id="kf-card-0" style="width: 140px; aspect-ratio: 4/3; background: rgba(0,0,0,0.4); border: 2px solid transparent; border-radius: 8px; display: flex; align-items: center; justify-content: center; cursor: pointer; overflow: hidden; position: relative; transition: all 0.2s;">
+                                                    <span style="font-size: 0.7rem; color: var(--text-muted)">AI 推荐帧 1</span>
+                                                    <img id="kf-img-0" style="position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover; display: none;">
+                                                </div>
+                                            </div>
+
+                                            <!-- AI推荐封面 2 -->
+                                            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.25rem;">
+                                                <div class="cover-keyframe-card" onclick="selectKeyframeAsCover(1)" id="kf-card-1" style="width: 140px; aspect-ratio: 4/3; background: rgba(0,0,0,0.4); border: 2px solid transparent; border-radius: 8px; display: flex; align-items: center; justify-content: center; cursor: pointer; overflow: hidden; position: relative; transition: all 0.2s;">
+                                                    <span style="font-size: 0.7rem; color: var(--text-muted)">AI 推荐帧 2</span>
+                                                    <img id="kf-img-1" style="position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover; display: none;">
+                                                </div>
+                                            </div>
+
+                                            <!-- AI推荐封面 3 -->
+                                            <div style="display: flex; flex-direction: column; align-items: center; gap: 0.25rem;">
+                                                <div class="cover-keyframe-card" onclick="selectKeyframeAsCover(2)" id="kf-card-2" style="width: 140px; aspect-ratio: 4/3; background: rgba(0,0,0,0.4); border: 2px solid transparent; border-radius: 8px; display: flex; align-items: center; justify-content: center; cursor: pointer; overflow: hidden; position: relative; transition: all 0.2s;">
+                                                    <span style="font-size: 0.7rem; color: var(--text-muted)">AI 推荐帧 3</span>
+                                                    <img id="kf-img-2" style="position: absolute; top:0; left:0; width:100%; height:100%; object-fit: cover; display: none;">
+                                                </div>
+                                            </div>
                                         </div>
-                                        <div class="cover-upload-btn-wrapper">
-                                            <button type="button" class="btn-small-upload" onclick="document.getElementById('cover-image-input').click()">
-                                                选择封面文件
-                                            </button>
-                                            <span style="font-size: 0.72rem; color: var(--text-muted)">支持 JPG、PNG 等格式，不设则自动截取第一帧或推荐封面</span>
+                                        
+                                        <div style="font-size: 0.72rem; color: var(--text-muted)">
+                                            💡 选择提示：您可以点击“选择横/竖封面”上传本地图片，或者先在上方点击 <b>“AI 视频智能识别”</b>，系统会自动分帧并提取 3 张视频关键帧，点击即可直接设为封面。
                                         </div>
-                                        <input type="file" id="cover-image-input" accept="image/*" style="display: none" onchange="handleCoverSelect(this)">
                                     </div>
+                                    <input type="file" id="cover-image-input" accept="image/*" style="display: none" onchange="handleCoverSelect(this)">
                                 </div>
+                            </div>
+
+                            <!-- Row 2: Collection & Self Declaration -->
+                            <div class="settings-row">
                                 <div class="setting-item">
                                     <span class="setting-label">📂 添加到合集</span>
                                     <input type="text" id="publish-collection" class="input-field" placeholder="请键入合集完整名称（若有）" style="height: 38px;">
                                     <span style="font-size: 0.72rem; color: var(--text-muted)">如：『干货教程』，若填错或账号没有该合集则自动忽略</span>
                                 </div>
-                            </div>
-
-                            <!-- Row 2: Self Declaration & Location -->
-                            <div class="settings-row">
                                 <div class="setting-item">
                                     <span class="setting-label">🏷️ 作品自主声明</span>
                                     <select id="publish-declaration" class="input-field" style="height: 38px; padding: 0.5rem; background-color: rgba(255,255,255,0.02); color: #fff;">
@@ -1313,14 +1411,14 @@
                                         <option value="ad" style="background-color: var(--bg-color)">📢 视频包含推广/商业广告</option>
                                     </select>
                                 </div>
+                            </div>
+
+                            <!-- Row 3: Location & Sync Toutiao -->
+                            <div class="settings-row">
                                 <div class="setting-item">
                                     <span class="setting-label">📍 地理位置定位</span>
                                     <input type="text" id="publish-location" class="input-field" placeholder="输入并检索地理位置名称" style="height: 38px;">
                                 </div>
-                            </div>
-
-                            <!-- Row 3: Sync Toutiao & Visibility -->
-                            <div class="settings-row">
                                 <div class="setting-item">
                                     <span class="setting-label">📲 同步发布至其他平台</span>
                                     <div class="toggle-switch-wrapper">
@@ -1331,6 +1429,10 @@
                                         </label>
                                     </div>
                                 </div>
+                            </div>
+
+                            <!-- Row 3.5: Visibility Settings -->
+                            <div class="settings-row" style="grid-template-columns: 1fr;">
                                 <div class="setting-item">
                                     <span class="setting-label">👥 谁可以看此视频</span>
                                     <div class="segmented-control">
@@ -1409,6 +1511,88 @@
                     <!-- Loaded dynamically -->
                 </div>
             </div>
+            
+            <!-- Panel 4: AI Settings -->
+            <div id="panel-ai-config" class="panel">
+                <div class="panel-header">
+                    <div>
+                        <div class="panel-title">⚙️ AI 接口与框架配置</div>
+                        <div class="panel-desc">配置两种不同职责的 AI 接口：文案优化模型与多模态视频内容识别模型。</div>
+                    </div>
+                </div>
+
+                <div class="advanced-settings-card" style="margin-top: 0; background: rgba(18, 22, 38, 0.25);">
+                    <div class="settings-card-title">
+                        <span class="setting-label-icon">✍️</span>
+                        <span>1. 视频文案优化 AI 引擎（用于一键生成热门话题、润色网感）</span>
+                    </div>
+                    <div class="settings-row">
+                        <div class="setting-item">
+                            <span class="setting-label">AI 提供商</span>
+                            <select id="config-opt-provider" class="input-field" style="height: 38px; padding: 0.5rem; background-color: rgba(255,255,255,0.02); color: #fff;" onchange="handleAIProviderChange('opt')">
+                                <option value="duckduckgo" style="background-color: var(--bg-color)">DuckDuckGo (完全免费，无需密钥)</option>
+                                <option value="deepseek" style="background-color: var(--bg-color)">DeepSeek API (性价比极高，速度快)</option>
+                                <option value="openai" style="background-color: var(--bg-color)">OpenAI API (GPT-4o-mini 等)</option>
+                                <option value="gemini" style="background-color: var(--bg-color)">Google Gemini API (免费/付费 Key)</option>
+                            </select>
+                        </div>
+                        <div class="setting-item">
+                            <span class="setting-label">模型名称 (Model Name)</span>
+                            <input type="text" id="config-opt-model" class="input-field" placeholder="留空则自动选用推荐模型，如：deepseek-chat" style="height: 38px;">
+                        </div>
+                    </div>
+                    <div class="settings-row" id="config-opt-keys-row" style="display: none;">
+                        <div class="setting-item">
+                            <span class="setting-label">API 密钥 (API Key)</span>
+                            <input type="password" id="config-opt-key" class="input-field" placeholder="粘贴您的 API 密钥 (sk-...)" style="height: 38px;">
+                        </div>
+                        <div class="setting-item">
+                            <span class="setting-label">API 代理/基准地址 (Base URL)</span>
+                            <input type="text" id="config-opt-base-url" class="input-field" placeholder="使用默认地址请留空，例如：https://api.deepseek.com" style="height: 38px;">
+                        </div>
+                    </div>
+                </div>
+
+                <div class="advanced-settings-card" style="background: rgba(18, 22, 38, 0.25);">
+                    <div class="settings-card-title">
+                        <span class="setting-label-icon">🔍</span>
+                        <span>2. 视频内容多模态识别 AI 引擎（提取关键帧自动填写标题与描述）</span>
+                    </div>
+                    <div class="settings-row">
+                        <div class="setting-item">
+                            <span class="setting-label">多模态 AI 提供商</span>
+                            <select id="config-vision-provider" class="input-field" style="height: 38px; padding: 0.5rem; background-color: rgba(255,255,255,0.02); color: #fff;" onchange="handleAIProviderChange('vision')">
+                                <option value="local_mock" style="background-color: var(--bg-color)">本地文件名智能提取 (无网络请求，免 Key)</option>
+                                <option value="gemini" style="background-color: var(--bg-color)">Google Gemini API (强力推荐，分帧分析，免费/付费 Key)</option>
+                                <option value="openai" style="background-color: var(--bg-color)">OpenAI Vision API (GPT-4o / GPT-4o-mini)</option>
+                            </select>
+                        </div>
+                        <div class="setting-item">
+                            <span class="setting-label">模型名称 (Model Name)</span>
+                            <input type="text" id="config-vision-model" class="input-field" placeholder="留空则自动选用推荐模型，如：gemini-2.5-flash" style="height: 38px;">
+                        </div>
+                    </div>
+                    <div class="settings-row" id="config-vision-keys-row" style="display: none;">
+                        <div class="setting-item">
+                            <span class="setting-label">API 密钥 (API Key)</span>
+                            <input type="password" id="config-vision-key" class="input-field" placeholder="粘贴您的 API 密钥" style="height: 38px;">
+                        </div>
+                        <div class="setting-item">
+                            <span class="setting-label">API 代理/基准地址 (Base URL)</span>
+                            <input type="text" id="config-vision-base-url" class="input-field" placeholder="使用默认地址请留空" style="height: 38px;">
+                        </div>
+                    </div>
+                </div>
+
+                <div style="margin-top: 1.5rem; display: flex; gap: 1rem;">
+                    <button class="btn" onclick="saveAIConfig()">
+                        💾 保存 AI 参数设置
+                    </button>
+                    <button class="btn btn-secondary" onclick="loadAIConfig()">
+                        🔄 重置/刷新配置
+                    </button>
+                </div>
+            </div>
         </main>
     </div>
 
@@ -1462,6 +1646,8 @@
         let qrSessionId = null;
         let qrPollingTimer = null;
         let openTaskId = null;
+        let selectedCoverFile = null;
+        let selectedKeyframeBase64 = null;
 
         function escapeHtml(value) {
             return String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -1567,6 +1753,7 @@
         window.addEventListener('DOMContentLoaded', () => {
             loadAccounts();
             loadTasks();
+            loadAIConfig();
             
             // Periodically refresh list data (every 5s)
             pollingInterval = setInterval(() => {
@@ -1938,6 +2125,7 @@
                 if (files.length > 0 && files[0].type === 'video/mp4') {
                     selectedFile = files[0];
                     updateFileDisplay();
+                    resetCoverSelections();
                 } else {
                     alert("仅支持拖拽 MP4 格式的视频文件！");
                 }
@@ -1948,6 +2136,7 @@
             if (input.files.length > 0) {
                 selectedFile = input.files[0];
                 updateFileDisplay();
+                resetCoverSelections();
             }
         }
         
@@ -1956,7 +2145,117 @@
                 document.getElementById('file-info').style.display = 'flex';
                 document.getElementById('selected-file-name').innerText = selectedFile.name;
                 document.querySelector('.dropzone-icon').style.color = 'var(--success)';
+                document.getElementById('btn-video-ai-analyze').style.display = 'flex';
             }
+        }
+
+        // Reset all cover states when loading new video
+        function resetCoverSelections() {
+            selectedCoverFile = null;
+            selectedKeyframeBase64 = null;
+            
+            // Reset custom local cover previews
+            const img43 = document.getElementById('img-preview-43');
+            const img34 = document.getElementById('img-preview-34');
+            if (img43) {
+                img43.src = '';
+                img43.style.display = 'none';
+            }
+            if (img34) {
+                img34.src = '';
+                img34.style.display = 'none';
+            }
+            
+            const placeholder43 = document.getElementById('placeholder-43');
+            const placeholder34 = document.getElementById('placeholder-34');
+            if (placeholder43) placeholder43.style.display = 'block';
+            if (placeholder34) placeholder34.style.display = 'block';
+            
+            const box43 = document.getElementById('cover-preview-43');
+            const box34 = document.getElementById('cover-preview-34');
+            if (box43) box43.style.borderColor = 'rgba(255,255,255,0.1)';
+            if (box34) box34.style.borderColor = 'rgba(255,255,255,0.1)';
+
+            // Reset AI keyframe recommendations
+            for (let i = 0; i < 3; i++) {
+                const kfImg = document.getElementById(`kf-img-${i}`);
+                const kfCard = document.getElementById(`kf-card-${i}`);
+                if (kfImg) {
+                    kfImg.src = '';
+                    kfImg.style.display = 'none';
+                }
+                if (kfCard) {
+                    kfCard.style.borderColor = 'transparent';
+                    kfCard.style.boxShadow = 'none';
+                    // Re-render text span placeholder inside card
+                    let span = kfCard.querySelector('span');
+                    if (!span) {
+                        span = document.createElement('span');
+                        span.style.fontSize = '0.7rem';
+                        span.style.color = 'var(--text-muted)';
+                        span.innerText = `AI 推荐帧 ${i + 1}`;
+                        kfCard.appendChild(span);
+                    } else {
+                        span.style.display = 'block';
+                    }
+                }
+            }
+        }
+
+        // Add Official Challenge tag to description textarea
+        function selectActivity(tag) {
+            const descInput = document.getElementById('publish-title');
+            let currentText = descInput.value.trim();
+            const tagStr = `#${tag}`;
+            if (!currentText.includes(tagStr)) {
+                if (currentText.length > 0) {
+                    descInput.value = currentText + " " + tagStr;
+                } else {
+                    descInput.value = tagStr;
+                }
+                updateDescCharCount();
+            }
+        }
+
+        // Highlight selected keyframe cover
+        function selectKeyframeAsCover(index) {
+            document.querySelectorAll('.cover-keyframe-card').forEach(c => {
+                c.style.borderColor = 'transparent';
+                c.style.boxShadow = 'none';
+            });
+            document.querySelectorAll('.cover-preview-box').forEach(c => {
+                c.style.borderColor = 'rgba(255,255,255,0.1)';
+            });
+            
+            const selectedCard = document.getElementById(`kf-card-${index}`);
+            if (selectedCard) {
+                selectedCard.style.borderColor = 'var(--secondary)';
+                selectedCard.style.boxShadow = '0 0 10px rgba(0, 243, 255, 0.4)';
+            }
+            
+            const imgEl = document.getElementById(`kf-img-${index}`);
+            if (imgEl && imgEl.style.display !== 'none') {
+                selectedKeyframeBase64 = imgEl.src;
+                selectedCoverFile = null; // Clear local uploaded cover
+            } else {
+                alert("您需要先点击“AI 视频智能识别”提取出关键帧后，才能选择该帧！");
+            }
+        }
+
+        // Helper to convert base64 URI to Blob
+        function dataURItoBlob(dataURI) {
+            let byteString;
+            if (dataURI.split(',')[0].indexOf('base64') >= 0)
+                byteString = atob(dataURI.split(',')[1]);
+            else
+                byteString = unescape(dataURI.split(',')[1]);
+
+            let mimeString = dataURI.split(',')[0].split(':')[1].split(';')[0];
+            let ia = new Uint8Array(byteString.length);
+            for (let i = 0; i < byteString.length; i++) {
+                ia[i] = byteString.charCodeAt(i);
+            }
+            return new Blob([ia], {type:mimeString});
         }
 
         // Character count and preview helper functions
@@ -1975,12 +2274,28 @@
             if (file) {
                 const reader = new FileReader();
                 reader.onload = function(e) {
-                    const img = document.getElementById('cover-preview-img');
-                    img.src = e.target.result;
-                    img.style.display = 'block';
-                    document.getElementById('cover-placeholder').style.display = 'none';
+                    const img43 = document.getElementById('img-preview-43');
+                    const img34 = document.getElementById('img-preview-34');
+                    
+                    img43.src = e.target.result;
+                    img43.style.display = 'block';
+                    document.getElementById('placeholder-43').style.display = 'none';
+                    
+                    img34.src = e.target.result;
+                    img34.style.display = 'block';
+                    document.getElementById('placeholder-34').style.display = 'none';
+                    
+                    selectedKeyframeBase64 = null;
+                    document.querySelectorAll('.cover-keyframe-card').forEach(c => {
+                        c.style.borderColor = 'transparent';
+                        c.style.boxShadow = 'none';
+                    });
+                    
+                    document.getElementById('cover-preview-43').style.borderColor = 'var(--secondary)';
+                    document.getElementById('cover-preview-34').style.borderColor = 'var(--secondary)';
                 };
                 reader.readAsDataURL(file);
+                selectedCoverFile = file;
             }
         }
 
@@ -1995,6 +2310,143 @@
                 document.getElementById('publish-scheduled-time').value = localTime.toISOString().substring(0, 16);
             } else {
                 panel.classList.remove('expanded');
+            }
+        }
+
+        // AI Configuration JS Logics
+        function handleAIProviderChange(type) {
+            if (type === 'opt') {
+                const provider = document.getElementById('config-opt-provider').value;
+                const keysRow = document.getElementById('config-opt-keys-row');
+                if (provider === 'duckduckgo') {
+                    keysRow.style.display = 'none';
+                } else {
+                    keysRow.style.display = 'grid';
+                }
+            } else if (type === 'vision') {
+                const provider = document.getElementById('config-vision-provider').value;
+                const keysRow = document.getElementById('config-vision-keys-row');
+                if (provider === 'local_mock') {
+                    keysRow.style.display = 'none';
+                } else {
+                    keysRow.style.display = 'grid';
+                }
+            }
+        }
+
+        async function loadAIConfig() {
+            try {
+                const response = await fetch('/api/config');
+                const data = await response.json();
+                
+                document.getElementById('config-opt-provider').value = data.ai_optimize_provider;
+                document.getElementById('config-opt-key').value = data.ai_optimize_key || '';
+                document.getElementById('config-opt-base-url').value = data.ai_optimize_base_url || '';
+                document.getElementById('config-opt-model').value = data.ai_optimize_model || '';
+                
+                document.getElementById('config-vision-provider').value = data.ai_vision_provider;
+                document.getElementById('config-vision-key').value = data.ai_vision_key || '';
+                document.getElementById('config-vision-base-url').value = data.ai_vision_base_url || '';
+                document.getElementById('config-vision-model').value = data.ai_vision_model || '';
+                
+                handleAIProviderChange('opt');
+                handleAIProviderChange('vision');
+            } catch (e) {
+                console.error("加载 AI 接口配置失败:", e);
+            }
+        }
+
+        async function saveAIConfig() {
+            const config = {
+                ai_optimize_provider: document.getElementById('config-opt-provider').value,
+                ai_optimize_key: document.getElementById('config-opt-key').value,
+                ai_optimize_base_url: document.getElementById('config-opt-base-url').value,
+                ai_optimize_model: document.getElementById('config-opt-model').value,
+                ai_vision_provider: document.getElementById('config-vision-provider').value,
+                ai_vision_key: document.getElementById('config-vision-key').value,
+                ai_vision_base_url: document.getElementById('config-vision-base-url').value,
+                ai_vision_model: document.getElementById('config-vision-model').value
+            };
+            
+            try {
+                const response = await fetch('/api/config', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(config)
+                });
+                const data = await response.json();
+                if (data.success) {
+                    alert("🎉 AI 配置已保存成功！并且已实时应用到您的系统中。");
+                    loadAIConfig();
+                } else {
+                    alert("保存失败: " + data.message);
+                }
+            } catch (e) {
+                alert("保存配置网络请求故障: " + e.message);
+            }
+        }
+
+        async function analyzeVideoWithAI() {
+            if (!selectedFile) {
+                alert("您必须先上传视频文件！");
+                return;
+            }
+            
+            const btn = document.getElementById('btn-video-ai-analyze');
+            const originalText = btn.innerText;
+            btn.innerHTML = `<span>⏳ AI 正在深度分帧并识别视频中...请耐心等候...</span>`;
+            btn.disabled = true;
+            
+            const formData = new FormData();
+            formData.append('video', selectedFile);
+            
+            try {
+                const response = await fetch('/api/ai_analyze_video', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(errorText || "识别接口发生错误");
+                }
+                
+                const data = await response.json();
+                if (data.success) {
+                    document.getElementById('publish-work-title').value = data.title || '';
+                    document.getElementById('publish-title').value = data.description || '';
+                    
+                    updateTitleCharCount();
+                    updateDescCharCount();
+                    
+                    // Render keyframes in cover selectors
+                    if (data.keyframes && data.keyframes.length > 0) {
+                        data.keyframes.forEach((kf, index) => {
+                            const img = document.getElementById(`kf-img-${index}`);
+                            const card = document.getElementById(`kf-card-${index}`);
+                            if (img && card) {
+                                img.src = `data:image/jpeg;base64,${kf}`;
+                                img.style.display = 'block';
+                                card.style.borderColor = 'rgba(255, 255, 255, 0.15)';
+                                
+                                // Hide the span placeholder inside card
+                                const placeholderText = card.querySelector('span');
+                                if (placeholderText) {
+                                    placeholderText.style.display = 'none';
+                                }
+                            }
+                        });
+                    }
+                    
+                    alert("🎉 AI 视频内容多模态识别完成！标题与描述已成功自动填充，提取出的 3 个视频帧已自动载入为备选封面（点击即可直接设为发布封面）。");
+                } else {
+                    alert("视频识别失败: " + (data.detail || "未知异常"));
+                }
+            } catch (e) {
+                alert("调用 AI 视频多模态识别失败: " + e.message);
+            } finally {
+                btn.innerText = '🔍 AI 视频智能识别并自动填写标题和简介';
+                btn.disabled = false;
             }
         }
         
@@ -2063,9 +2515,15 @@
             formData.append('settings', JSON.stringify(settings));
 
             // Attach cover image if exists
-            const coverInput = document.getElementById('cover-image-input');
-            if (coverInput && coverInput.files.length > 0) {
-                formData.append('cover_image', coverInput.files[0]);
+            if (selectedKeyframeBase64) {
+                try {
+                    const blob = dataURItoBlob(selectedKeyframeBase64);
+                    formData.append('cover_image', blob, 'cover_selected_frame.jpg');
+                } catch (e) {
+                    console.error("转换 AI 封面失败:", e);
+                }
+            } else if (selectedCoverFile) {
+                formData.append('cover_image', selectedCoverFile);
             }
             
             // Display loading / transition to logs
@@ -2086,6 +2544,7 @@
                     // Reset publish Form
                     selectedFile = null;
                     document.getElementById('file-info').style.display = 'none';
+                    document.getElementById('btn-video-ai-analyze').style.display = 'none';
                     document.getElementById('publish-work-title').value = '';
                     document.getElementById('publish-title').value = '';
                     document.getElementById('publish-collection').value = '';
@@ -2139,6 +2598,18 @@
             const container = document.getElementById('tasks-container');
             const currentScrollY = window.scrollY || document.documentElement.scrollTop;
             
+            // 1. Record scroll position of open terminal before replacing HTML
+            let terminalScrollTop = 0;
+            let wasScrolledToBottom = true;
+            if (openTaskId) {
+                const prevTerm = document.getElementById(`terminal-${openTaskId}`);
+                if (prevTerm) {
+                    terminalScrollTop = prevTerm.scrollTop;
+                    // Check if scrolled to bottom (with 30px threshold)
+                    wasScrolledToBottom = (prevTerm.scrollHeight - prevTerm.clientHeight - prevTerm.scrollTop) < 30;
+                }
+            }
+
             if (tasks.length === 0) {
                 container.innerHTML = `
                     <div class="empty-state">
@@ -2246,10 +2717,15 @@
             
             window.scrollTo(0, currentScrollY);
             
+            // 2. Restore or update scroll position of open terminal
             if (openTaskId) {
                 const term = document.getElementById(`terminal-${openTaskId}`);
                 if (term) {
-                    term.scrollTop = term.scrollHeight;
+                    if (wasScrolledToBottom) {
+                        term.scrollTop = term.scrollHeight;
+                    } else {
+                        term.scrollTop = terminalScrollTop;
+                    }
                 }
             }
         }
