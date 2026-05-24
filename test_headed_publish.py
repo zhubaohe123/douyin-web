@@ -5,6 +5,7 @@ import logging
 from playwright.async_api import async_playwright
 from playwright_stealth import Stealth
 import db
+from browser import FINGERPRINT_NOISE_JS
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -68,6 +69,7 @@ async def main():
             
         browser = await p.chromium.launch(headless=False, args=launch_args)
         context = await browser.new_context(**context_args)
+        await context.add_init_script(FINGERPRINT_NOISE_JS)
         page = await context.new_page()
         
         # Apply stealth

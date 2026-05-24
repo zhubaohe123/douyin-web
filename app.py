@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import db
-from browser import DouyinBrowserManager
+from browser import DouyinBrowserManager, FINGERPRINT_NOISE_JS
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -128,10 +128,12 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
             db.update_publish_job(job_id, "failed", error_msg)
             fail_count += 1
             
-        # Dynamic gap delay between posts to prevent anti-bot alarms
+        # Dynamic gap delay between posts to prevent anti-bot alarms (Gaussian random distribution)
         if account_id != account_ids[-1]:
-            delay = 6
-            db.add_task_log(task_id, f"⏳ 等待 {delay} 秒后，自动启动下一个账号的分发...")
+            import random
+            delay = int(random.gauss(120, 20))
+            delay = max(45, delay)  # Ensure a safe hard floor of 45 seconds
+            db.add_task_log(task_id, f"⏳ 正在模拟人工账号切换与准备工作，等待 {delay} 秒后自动启动下一账号分发...")
             await asyncio.sleep(delay)
             
     # Clean up local video file
@@ -214,6 +216,7 @@ async def check_account_status(account_id: int):
         from playwright_stealth import Stealth
         browser = await browser_manager.playwright.chromium.launch(headless=True, args=launch_args)
         context = await browser.new_context(**context_args)
+        await context.add_init_script(FINGERPRINT_NOISE_JS)
         page = await context.new_page()
         
         await Stealth().apply_stealth_async(page)

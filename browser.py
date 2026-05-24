@@ -3,6 +3,8 @@ import asyncio
 import base64
 import json
 import logging
+import math
+import random
 from typing import Dict, Any, List, Optional, Tuple
 from playwright.async_api import async_playwright, Browser, BrowserContext, Page
 from playwright_stealth import Stealth
@@ -11,6 +13,53 @@ import db
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("DouyinBrowserManager")
+
+FINGERPRINT_NOISE_JS = """
+(function() {
+    // Canvas getImageData noise injection
+    const originalGetImageData = CanvasRenderingContext2D.prototype.getImageData;
+    CanvasRenderingContext2D.prototype.getImageData = function(x, y, w, h) {
+        const imageData = originalGetImageData.apply(this, arguments);
+        for (let i = 0; i < imageData.data.length; i += 4) {
+            // Only add noise occasionally (5% probability) to avoid breaking standard image rendering
+            if (Math.random() < 0.05) { 
+                imageData.data[i] = (imageData.data[i] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
+                imageData.data[i+1] = (imageData.data[i+1] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
+                imageData.data[i+2] = (imageData.data[i+2] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
+            }
+        }
+        return imageData;
+    };
+
+    // WebGL readPixels noise injection
+    if (window.WebGLRenderingContext) {
+        const originalReadPixels = WebGLRenderingContext.prototype.readPixels;
+        WebGLRenderingContext.prototype.readPixels = function(x, y, width, height, format, type, pixels) {
+            originalReadPixels.apply(this, arguments);
+            if (pixels && pixels.length > 0) {
+                for (let i = 0; i < pixels.length; i++) {
+                    if (Math.random() < 0.05) {
+                        pixels[i] = (pixels[i] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
+                    }
+                }
+            }
+        };
+    }
+    if (window.WebGL2RenderingContext) {
+        const originalReadPixels2 = WebGL2RenderingContext.prototype.readPixels;
+        WebGL2RenderingContext.prototype.readPixels = function(x, y, width, height, format, type, pixels) {
+            originalReadPixels2.apply(this, arguments);
+            if (pixels && pixels.length > 0) {
+                for (let i = 0; i < pixels.length; i++) {
+                    if (Math.random() < 0.05) {
+                        pixels[i] = (pixels[i] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
+                    }
+                }
+            }
+        };
+    }
+})();
+"""
 
 class DouyinBrowserManager:
     """
@@ -22,6 +71,74 @@ class DouyinBrowserManager:
         # Keeps active login sessions in-memory: {session_id: {"browser": ..., "context": ..., "page": ..., "proxy": ...}}
         self.active_sessions: Dict[str, Dict[str, Any]] = {}
         self.playwright = None
+
+    def _calculate_bezier_point(self, p0: Tuple[float, float], p1: Tuple[float, float], p2: Tuple[float, float], p3: Tuple[float, float], t: float) -> Tuple[float, float]:
+        """Calculates a coordinate point on a cubic Bezier curve at parameter t."""
+        x = (1-t)**3 * p0[0] + 3*(1-t)**2 * t * p1[0] + 3*(1-t) * t**2 * p2[0] + t**3 * p3[0]
+        y = (1-t)**3 * p0[1] + 3*(1-t)**2 * t * p1[1] + 3*(1-t) * t**2 * p2[1] + t**3 * p3[1]
+        return x, y
+
+    async def _move_mouse_humanlike(self, page, start_x: float, start_y: float, end_x: float, end_y: float, steps: int = 15):
+        """Moves the browser mouse to target coordinates using a natural cubic Bezier curve."""
+        p0 = (start_x, start_y)
+        p3 = (end_x, end_y)
+        
+        dx = end_x - start_x
+        dy = end_y - start_y
+        
+        # Generate two control points randomly offset to form a smooth curve
+        p1 = (start_x + dx * random.uniform(0.1, 0.4), start_y + dy * random.uniform(0.1, 0.9))
+        p2 = (start_x + dx * random.uniform(0.6, 0.9), start_y + dy * random.uniform(0.1, 0.9))
+        
+        points = []
+        for i in range(steps + 1):
+            t = i / steps
+            # Easing cosine curve to simulate human deceleration
+            t_eased = (1 - math.cos(t * math.pi)) / 2
+            pt = self._calculate_bezier_point(p0, p1, p2, p3, t_eased)
+            points.append(pt)
+            
+        # Move mouse through points sequence with small delay variations
+        for x, y in points:
+            await page.mouse.move(x, y)
+            await asyncio.sleep(random.uniform(0.01, 0.02))
+
+    async def _click_humanlike(self, page, locator):
+        """Calculates coordinates, moves mouse dynamically via Bezier curve, and clicks natively (isTrusted = true)."""
+        await locator.scroll_into_view_if_needed()
+        await asyncio.sleep(random.uniform(0.4, 0.7)) # Micro-hesitation before action
+        
+        box = await locator.bounding_box()
+        if not box:
+            # Fallback click
+            await locator.click()
+            return
+            
+        # Random target coordinate inside the central 60% of the element (prevents edge click anomalies)
+        target_x = box["x"] + box["width"] * random.uniform(0.2, 0.8)
+        target_y = box["y"] + box["height"] * random.uniform(0.2, 0.8)
+        
+        # Initialize coordinates if page doesn't track them yet
+        if not hasattr(page, "current_mouse_x"):
+            page.current_mouse_x = random.randint(100, 800)
+            page.current_mouse_y = random.randint(100, 600)
+            await page.mouse.move(page.current_mouse_x, page.current_mouse_y)
+            
+        # Determine movement steps based on distance
+        distance = math.sqrt((target_x - page.current_mouse_x)**2 + (target_y - page.current_mouse_y)**2)
+        steps = max(10, min(25, int(distance / 30)))
+        
+        # Smooth slide
+        await self._move_mouse_humanlike(page, page.current_mouse_x, page.current_mouse_y, target_x, target_y, steps)
+        
+        # Physical native click holding simulation
+        await page.mouse.down()
+        await asyncio.sleep(random.uniform(0.06, 0.18)) # Physical hold delay
+        await page.mouse.up()
+        
+        # Record final coordinates
+        page.current_mouse_x = target_x
+        page.current_mouse_y = target_y
 
     async def ensure_playwright(self):
         """Ensures that the playwright instance is active."""
@@ -62,6 +179,7 @@ class DouyinBrowserManager:
             context_args["proxy"] = proxy
             
         context = await browser.new_context(**context_args)
+        await context.add_init_script(FINGERPRINT_NOISE_JS)
         page = await context.new_page()
         
         # Apply stealth to look realistic
@@ -97,7 +215,7 @@ class DouyinBrowserManager:
                     try:
                         el = page.locator(selector).first
                         if await el.is_visible():
-                            await el.click()
+                            await self._click_humanlike(page, el)
                             login_clicked = True
                             logger.info(f"Clicked login button with selector: {selector}")
                             break
@@ -329,7 +447,7 @@ class DouyinBrowserManager:
                     logger.info(f"Dismissing pop-up modal overlay by clicking: '{text}'")
                     if task_id:
                         db.add_task_log(task_id, f"⚙️ 检测到引导弹窗，自动点击：【{text}】")
-                    await btn.click()
+                    await self._click_humanlike(page, btn)
                     await asyncio.sleep(1.5)
             except Exception as ex:
                 logger.debug(f"Dismiss modal error for text '{text}': {ex}")
@@ -395,6 +513,7 @@ class DouyinBrowserManager:
                 
             browser = await self.playwright.chromium.launch(headless=True, args=launch_args)
             context = await browser.new_context(**context_args)
+            await context.add_init_script(FINGERPRINT_NOISE_JS)
             page = await context.new_page()
             
             # Apply stealth
@@ -483,7 +602,7 @@ class DouyinBrowserManager:
                 await page.keyboard.press("Tab")
                 await asyncio.sleep(1)
             else:
-                await editor.click()
+                await self._click_humanlike(page, editor)
                 await asyncio.sleep(0.5)
                 # Select all and delete default or existing text
                 await page.keyboard.press("Control+A")
@@ -517,7 +636,7 @@ class DouyinBrowserManager:
                 # Safe fallback
                 publish_btn = page.get_by_role("button", name="发布", exact=True).last
                 
-            await publish_btn.click()
+            await self._click_humanlike(page, publish_btn)
             db.add_task_log(task_id, f"账号【{nickname}】: 已点击发布按钮，正在检测安全验证状态...")
             
             # Wait up to 5 seconds to check if a security verification pop-up appears
@@ -547,7 +666,7 @@ class DouyinBrowserManager:
                     try:
                         el = page.locator(selector).first
                         if await el.count() > 0 and await el.is_visible():
-                            await el.click()
+                            await self._click_humanlike(page, el)
                             clicked_qr_mode = True
                             logger.info(f"Clicked QR verification mode selector: {selector}")
                             break
