@@ -19,7 +19,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import db
-from browser import DouyinBrowserManager, FINGERPRINT_NOISE_JS
+from browser import DouyinBrowserManager, STEALTH_JS_PATH
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -193,10 +193,8 @@ async def check_account_status(account_id: int):
     await browser_manager.ensure_playwright()
     
     launch_args = [
-        "--disable-blink-features=AutomationControlled",
         "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-web-security"
+        "--disable-setuid-sandbox"
     ]
     
     context_args = {
@@ -212,9 +210,14 @@ async def check_account_status(account_id: int):
     page = None
     
     try:
-        from playwright_stealth import Stealth
         profile_dir = os.path.join(os.getcwd(), ".profiles", f"profile_{account_id}")
         os.makedirs(profile_dir, exist_ok=True)
+        
+        # Minimal launch args to avoid detection fingerprints
+        launch_args = [
+            "--no-sandbox",
+            "--disable-setuid-sandbox"
+        ]
         
         # Launch persistent context with retry on lock
         context = None
@@ -223,6 +226,7 @@ async def check_account_status(account_id: int):
                 context = await browser_manager.playwright.chromium.launch_persistent_context(
                     user_data_dir=profile_dir,
                     headless=False,
+                    channel="chrome",
                     args=launch_args,
                     ignore_default_args=["--enable-automation"],
                     **context_args
@@ -238,10 +242,9 @@ async def check_account_status(account_id: int):
         if not context:
             raise Exception("个人数据目录已被锁定，请确保没有其他发布或健康检测任务正在运行。")
             
-        await context.add_init_script(FINGERPRINT_NOISE_JS)
+        await context.add_init_script(path=str(STEALTH_JS_PATH))
         page = context.pages[0] if context.pages else await context.new_page()
         
-        await Stealth().apply_stealth_async(page)
         await context.add_cookies(cookies)
         
         # Navigate to creator portal to test session validity with retry

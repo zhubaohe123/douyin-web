@@ -5,61 +5,18 @@ import json
 import logging
 import math
 import random
+from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
-from playwright.async_api import async_playwright, Browser, BrowserContext, Page
-from playwright_stealth import Stealth
+from patchright.async_api import async_playwright, Browser, BrowserContext, Page
 import db
 
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("DouyinBrowserManager")
 
-FINGERPRINT_NOISE_JS = """
-(function() {
-    // Canvas getImageData noise injection
-    const originalGetImageData = CanvasRenderingContext2D.prototype.getImageData;
-    CanvasRenderingContext2D.prototype.getImageData = function(x, y, w, h) {
-        const imageData = originalGetImageData.apply(this, arguments);
-        for (let i = 0; i < imageData.data.length; i += 4) {
-            // Only add noise occasionally (5% probability) to avoid breaking standard image rendering
-            if (Math.random() < 0.05) { 
-                imageData.data[i] = (imageData.data[i] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
-                imageData.data[i+1] = (imageData.data[i+1] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
-                imageData.data[i+2] = (imageData.data[i+2] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
-            }
-        }
-        return imageData;
-    };
-
-    // WebGL readPixels noise injection
-    if (window.WebGLRenderingContext) {
-        const originalReadPixels = WebGLRenderingContext.prototype.readPixels;
-        WebGLRenderingContext.prototype.readPixels = function(x, y, width, height, format, type, pixels) {
-            originalReadPixels.apply(this, arguments);
-            if (pixels && pixels.length > 0) {
-                for (let i = 0; i < pixels.length; i++) {
-                    if (Math.random() < 0.05) {
-                        pixels[i] = (pixels[i] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
-                    }
-                }
-            }
-        };
-    }
-    if (window.WebGL2RenderingContext) {
-        const originalReadPixels2 = WebGL2RenderingContext.prototype.readPixels;
-        WebGL2RenderingContext.prototype.readPixels = function(x, y, width, height, format, type, pixels) {
-            originalReadPixels2.apply(this, arguments);
-            if (pixels && pixels.length > 0) {
-                for (let i = 0; i < pixels.length; i++) {
-                    if (Math.random() < 0.05) {
-                        pixels[i] = (pixels[i] + (Math.random() > 0.5 ? 1 : -1)) & 0xff;
-                    }
-                }
-            }
-        };
-    }
-})();
-"""
+# --- Stealth script path (puppeteer-extra-stealth full 180KB evasion bundle) ---
+BASE_DIR = Path(__file__).parent.resolve()
+STEALTH_JS_PATH = BASE_DIR / "stealth.min.js"
 
 class DouyinBrowserManager:
     """
@@ -153,13 +110,10 @@ class DouyinBrowserManager:
         await self.ensure_playwright()
         logger.info(f"Generating login QR code for session {session_id} (Proxy: {proxy})")
         
-        # Configure launch options
+        # Configure launch options (minimal to avoid detection)
         launch_args = [
-            "--disable-blink-features=AutomationControlled",
             "--no-sandbox",
-            "--disable-setuid-sandbox",
-            "--disable-web-security",
-            "--disable-features=IsolateOrigins,site-per-process"
+            "--disable-setuid-sandbox"
         ]
         
         # Create temp profile directory
@@ -176,19 +130,17 @@ class DouyinBrowserManager:
         if proxy and proxy.get("server"):
             context_args["proxy"] = proxy
             
-        # Launch browser with persistent context (headless=False to support solving sliding puzzle verifications)
+        # Launch browser with persistent context using system Chrome (headless=False to support solving sliding puzzle verifications)
         context = await self.playwright.chromium.launch_persistent_context(
             user_data_dir=profile_dir,
             headless=False,
+            channel="chrome",
             args=launch_args,
             ignore_default_args=["--enable-automation"],
             **context_args
         )
-        await context.add_init_script(FINGERPRINT_NOISE_JS)
+        await context.add_init_script(path=str(STEALTH_JS_PATH))
         page = context.pages[0] if context.pages else await context.new_page()
-        
-        # Apply stealth to look realistic
-        await Stealth().apply_stealth_async(page)
         
         # Save session references
         self.active_sessions[session_id] = {
@@ -563,10 +515,8 @@ class DouyinBrowserManager:
         db.add_task_log(task_id, f"账号【{nickname}】: 开始初始化浏览器上下文...")
         
         launch_args = [
-            "--disable-blink-features=AutomationControlled",
             "--no-sandbox",
-            "--disable-setuid-sandbox",
-            "--disable-web-security"
+            "--disable-setuid-sandbox"
         ]
         
         browser = None
@@ -591,6 +541,14 @@ class DouyinBrowserManager:
             profile_dir = os.path.join(os.getcwd(), ".profiles", f"profile_{account_id}")
             os.makedirs(profile_dir, exist_ok=True)
             
+            # Build storage_state file from DB cookies for patchright context
+            storage_state_dir = os.path.join(os.getcwd(), ".storage_states")
+            os.makedirs(storage_state_dir, exist_ok=True)
+            storage_state_file = os.path.join(storage_state_dir, f"account_{account_id}.json")
+            storage_state_data = {"cookies": cookies, "origins": []}
+            with open(storage_state_file, "w", encoding="utf-8") as f:
+                json.dump(storage_state_data, f, ensure_ascii=False)
+            
             # Launch persistent context with retry on lock
             context = None
             for attempt in range(1, 4):
@@ -598,6 +556,7 @@ class DouyinBrowserManager:
                     context = await self.playwright.chromium.launch_persistent_context(
                         user_data_dir=profile_dir,
                         headless=False,
+                        channel="chrome",
                         args=launch_args,
                         ignore_default_args=["--enable-automation"],
                         **context_args
@@ -613,15 +572,12 @@ class DouyinBrowserManager:
             if not context:
                 raise Exception("个人数据目录已被锁定，请确保没有其他发布或健康检测任务正在运行。")
                 
-            await context.add_init_script(FINGERPRINT_NOISE_JS)
+            await context.add_init_script(path=str(STEALTH_JS_PATH))
             page = context.pages[0] if context.pages else await context.new_page()
             
-            # Apply stealth
-            await Stealth().apply_stealth_async(page)
-            
-            # Load account cookies
+            # Load account cookies via storage_state injection
             await context.add_cookies(cookies)
-            db.add_task_log(task_id, f"账号【{nickname}】: 已成功注入登录 Cookies 并挂载本地 Browser Profile 缓存")
+            db.add_task_log(task_id, f"账号【{nickname}】: 已成功注入登录 Cookies (storage_state) 并挂载本地 Browser Profile 缓存")
             
             # Navigate to Douyin Creator upload page with retry
             if job_id:
@@ -929,6 +885,14 @@ class DouyinBrowserManager:
                 proxy=proxy,
                 status="active"
             )
+            # Also persist storage_state file for next launch
+            try:
+                storage_state_dir = os.path.join(os.getcwd(), ".storage_states")
+                storage_state_file = os.path.join(storage_state_dir, f"account_{account_id}.json")
+                await context.storage_state(path=storage_state_file)
+                logger.info(f"storage_state saved for account {account_id}")
+            except Exception as ss_err:
+                logger.warning(f"Failed to save storage_state: {ss_err}")
             
             if job_id:
                 db.update_publish_job_step(job_id, "completed", "completed")
