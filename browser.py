@@ -480,6 +480,94 @@ class DouyinBrowserManager:
         db.add_task_log(task_id, f"❌ 账号【{nickname}】: 人机验证码超时未完成（限时 {timeout_sec} 秒），发布任务已中断。")
         raise Exception("人机验证/滑动拼图超时未完成")
 
+    def _get_upload_timeout_seconds(self, video_path: str) -> int:
+        """Scale upload wait time for large videos instead of using a fixed short timeout."""
+        try:
+            size_mb = os.path.getsize(video_path) / (1024 * 1024)
+        except OSError:
+            size_mb = 0
+        return int(max(600, min(3600, size_mb * 8)))
+
+    async def _get_upload_state(self, page: Page) -> Dict[str, Any]:
+        return await page.evaluate("""() => {
+            const text = document.body ? document.body.innerText : "";
+            const hasUploadingText = /上传中|正在上传|上传进度|解析中|处理中|转码中|校验中/.test(text);
+            const hasCompleteText = /上传成功|上传已完成|上传完成|上传完毕/.test(text);
+            const hasFailureText = /上传失败|上传出错|重新上传|格式不支持|文件过大/.test(text);
+            const progressMatches = Array.from(text.matchAll(/(\\d{1,3})\\s*%/g))
+                .map(match => Number(match[1]))
+                .filter(value => Number.isFinite(value));
+            const maxProgress = progressMatches.length ? Math.max(...progressMatches) : null;
+            const publishButtons = Array.from(document.querySelectorAll('button'))
+                .filter(button => (button.innerText || '').includes('发布'));
+            const publishEnabled = publishButtons.some(button =>
+                !button.disabled &&
+                button.getAttribute('aria-disabled') !== 'true' &&
+                !button.className.includes('disabled')
+            );
+            return {
+                hasUploadingText,
+                hasCompleteText,
+                hasFailureText,
+                maxProgress,
+                publishEnabled,
+                hasEditor: /简介|添加作品简介/.test(text)
+            };
+        }""")
+
+    async def _wait_for_upload_complete(self, page: Page, task_id: int, account_id: int, nickname: str, video_path: str) -> bool:
+        timeout_sec = self._get_upload_timeout_seconds(video_path)
+        poll_interval = 2
+        stable_ready_checks = 0
+        last_logged_progress = -1
+        db.add_task_log(task_id, f"账号【{nickname}】: 已按视频体积设置上传等待上限 {timeout_sec} 秒，确认完成前不会进入发布核验流程。")
+
+        for _ in range(0, timeout_sec, poll_interval):
+            await asyncio.sleep(poll_interval)
+
+            current_url = page.url
+            if "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible():
+                db.add_task_log(task_id, f"账号【{nickname}】: ❌ 视频上传过程中检测到 Cookies 已过期或失效！")
+                db.update_account_status(account_id, "expired")
+                return False
+
+            await self._detect_and_wait_for_captcha(page, task_id, nickname)
+            try:
+                state = await self._get_upload_state(page)
+            except Exception as state_err:
+                logger.warning(f"Failed to inspect upload state for account {nickname}: {state_err}")
+                continue
+
+            progress = state.get("maxProgress")
+            if isinstance(progress, (int, float)) and progress >= 0:
+                progress_bucket = int(progress // 10) * 10
+                if progress_bucket > last_logged_progress and progress_bucket < 100:
+                    last_logged_progress = progress_bucket
+                    db.add_task_log(task_id, f"账号【{nickname}】: 视频上传进度约 {int(progress)}%，继续等待完成确认...")
+
+            if state.get("hasFailureText"):
+                db.add_task_log(task_id, f"账号【{nickname}】: ❌ 页面提示视频上传失败，请检查视频格式、大小或网络状态。")
+                return False
+
+            explicit_complete = state.get("hasCompleteText") or (progress == 100 and not state.get("hasUploadingText"))
+            stable_ready = (
+                state.get("publishEnabled") and
+                state.get("hasEditor") and
+                not state.get("hasUploadingText")
+            )
+
+            if explicit_complete or stable_ready:
+                stable_ready_checks += 1
+            else:
+                stable_ready_checks = 0
+
+            if stable_ready_checks >= 3:
+                db.add_task_log(task_id, f"账号【{nickname}】: 已连续确认上传完成状态，准备进入文案配置。")
+                return True
+
+        db.add_task_log(task_id, f"账号【{nickname}】: ❌ 视频上传超时，等待 {timeout_sec} 秒仍未检测到完成确认。")
+        return False
+
     # --- VIDEO PUBLISHING AUTOMATION ---
 
     async def publish_video(self, account_id: int, video_path: str, title: str, task_id: int) -> Tuple[bool, str]:
@@ -629,31 +717,11 @@ class DouyinBrowserManager:
             await file_input.set_input_files(video_path)
             db.add_task_log(task_id, f"账号【{nickname}】: 视频文件上传中，等待服务器响应...")
             
-            # Wait for uploading progress to complete
-            # We look for "上传成功" or "100%" or wait for title/description input area to become active
-            upload_success = False
-            for i in range(120): # Max 2 minutes wait
-                await asyncio.sleep(2)
-                
-                # Check for cookie expiration mid-upload
-                current_url = page.url
-                if "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible():
-                    db.add_task_log(task_id, f"账号【{nickname}】: ❌ 视频上传过程中检测到 Cookies 已过期或失效！")
-                    db.update_account_status(account_id, "expired")
-                    return False, "视频上传过程中 Cookies 失效，请重新登录"
-                    
-                # Detect and wait for any slide captcha during upload
-                await self._detect_and_wait_for_captcha(page, task_id, nickname)
-                
-                # Check for "上传成功" or "100%" or check if form editor appears
-                page_text = await page.content()
-                if "上传成功" in page_text or "上传已完成" in page_text or "发布" in page_text and "简介" in page_text:
-                    upload_success = True
-                    break
-                    
+            # Wait until upload is truly complete. Large videos may show the editor before transfer finishes,
+            # so do not treat "publish button + editor visible" as success until it stays stable.
+            upload_success = await self._wait_for_upload_complete(page, task_id, account_id, nickname, video_path)
             if not upload_success:
-                db.add_task_log(task_id, f"账号【{nickname}】: ❌ 视频上传超时，未检测到成功响应！")
-                return False, "视频文件上传超时，服务器未能在120秒内确认上传成功"
+                return False, "视频文件上传未完成或上传失败，未进入发布核验流程"
                 
             if job_id:
                 db.update_publish_job_step(job_id, "editing")
