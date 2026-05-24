@@ -511,7 +511,7 @@ class DouyinBrowserManager:
             else:
                 db.add_task_log(task_id, f"账号【{nickname}】: 未配置代理，使用本地网络出口")
                 
-            browser = await self.playwright.chromium.launch(headless=True, args=launch_args)
+            browser = await self.playwright.chromium.launch(headless=False, args=launch_args)
             context = await browser.new_context(**context_args)
             await context.add_init_script(FINGERPRINT_NOISE_JS)
             page = await context.new_page()

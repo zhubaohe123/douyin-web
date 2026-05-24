@@ -181,7 +181,7 @@ async def delete_account(account_id: int):
 async def check_account_status(account_id: int):
     """
     Checks if the cookies for a specific account are still valid by navigating
-    to the creator portal upload page in headless mode.
+    to the creator portal upload page in headed mode.
     """
     account = db.get_account(account_id)
     if not account:
@@ -214,7 +214,7 @@ async def check_account_status(account_id: int):
     
     try:
         from playwright_stealth import Stealth
-        browser = await browser_manager.playwright.chromium.launch(headless=True, args=launch_args)
+        browser = await browser_manager.playwright.chromium.launch(headless=False, args=launch_args)
         context = await browser.new_context(**context_args)
         await context.add_init_script(FINGERPRINT_NOISE_JS)
         page = await context.new_page()
