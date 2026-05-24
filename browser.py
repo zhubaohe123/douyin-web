@@ -488,12 +488,47 @@ class DouyinBrowserManager:
             size_mb = 0
         return int(max(600, min(3600, size_mb * 8)))
 
+    async def _wait_for_publish_editor_page(self, page: Page, timeout_sec: int) -> bool:
+        deadline = asyncio.get_event_loop().time() + timeout_sec
+        publish_url_markers = (
+            "/creator-micro/content/publish",
+            "/creator-micro/content/post/video",
+        )
+
+        while asyncio.get_event_loop().time() < deadline:
+            if any(marker in page.url for marker in publish_url_markers):
+                return True
+            try:
+                await page.wait_for_url("**/creator-micro/content/publish?**", timeout=3000)
+                return True
+            except Exception:
+                try:
+                    await page.wait_for_url("**/creator-micro/content/post/video?**", timeout=3000)
+                    return True
+                except Exception:
+                    await asyncio.sleep(0.5)
+        return False
+
+    async def _retry_failed_upload(self, page: Page, video_path: str) -> bool:
+        upload_inputs = [
+            page.locator('div.progress-div [class^="upload-btn-input"]').first,
+            page.locator('input[type="file"]').first,
+        ]
+        for upload_input in upload_inputs:
+            try:
+                if await upload_input.count():
+                    await upload_input.set_input_files(video_path)
+                    return True
+            except Exception as retry_err:
+                logger.debug(f"Upload retry selector failed: {retry_err}")
+        return False
+
     async def _get_upload_state(self, page: Page) -> Dict[str, Any]:
         return await page.evaluate("""() => {
             const text = document.body ? document.body.innerText : "";
             const hasUploadingText = /上传中|正在上传|上传进度|解析中|处理中|转码中|校验中/.test(text);
             const hasCompleteText = /上传成功|上传已完成|上传完成|上传完毕/.test(text);
-            const hasFailureText = /上传失败|上传出错|重新上传|格式不支持|文件过大/.test(text);
+            const hasFailureText = /上传失败|上传出错|格式不支持|文件过大/.test(text);
             const progressMatches = Array.from(text.matchAll(/(\\d{1,3})\\s*%/g))
                 .map(match => Number(match[1]))
                 .filter(value => Number.isFinite(value));
@@ -503,7 +538,7 @@ class DouyinBrowserManager:
             const publishEnabled = publishButtons.some(button =>
                 !button.disabled &&
                 button.getAttribute('aria-disabled') !== 'true' &&
-                !button.className.includes('disabled')
+                !String(button.className).includes('disabled')
             );
             return {
                 hasUploadingText,
@@ -511,7 +546,9 @@ class DouyinBrowserManager:
                 hasFailureText,
                 maxProgress,
                 publishEnabled,
-                hasEditor: /简介|添加作品简介/.test(text)
+                hasEditor: /简介|添加作品简介|作品描述/.test(text),
+                hasReuploadEntry: Array.from(document.querySelectorAll('[class^="long-card"], div.progress-div'))
+                    .some(element => (element.innerText || '').includes('重新上传'))
             };
         }""")
 
@@ -520,7 +557,14 @@ class DouyinBrowserManager:
         poll_interval = 2
         stable_ready_checks = 0
         last_logged_progress = -1
+        retry_count = 0
         db.add_task_log(task_id, f"账号【{nickname}】: 已按视频体积设置上传等待上限 {timeout_sec} 秒，确认完成前不会进入发布核验流程。")
+
+        reached_editor = await self._wait_for_publish_editor_page(page, timeout_sec)
+        if not reached_editor:
+            db.add_task_log(task_id, f"账号【{nickname}】: ❌ 视频上传后未能进入发布编辑页，停止后续发布流程。")
+            return False
+        db.add_task_log(task_id, f"账号【{nickname}】: 已进入发布编辑页，继续等待视频上传卡片完成。")
 
         for _ in range(0, timeout_sec, poll_interval):
             await asyncio.sleep(poll_interval)
@@ -546,10 +590,16 @@ class DouyinBrowserManager:
                     db.add_task_log(task_id, f"账号【{nickname}】: 视频上传进度约 {int(progress)}%，继续等待完成确认...")
 
             if state.get("hasFailureText"):
+                if retry_count < 1 and await self._retry_failed_upload(page, video_path):
+                    retry_count += 1
+                    stable_ready_checks = 0
+                    last_logged_progress = -1
+                    db.add_task_log(task_id, f"账号【{nickname}】: 检测到上传失败，已参考稳定上传流程自动重试第 {retry_count} 次。")
+                    continue
                 db.add_task_log(task_id, f"账号【{nickname}】: ❌ 页面提示视频上传失败，请检查视频格式、大小或网络状态。")
                 return False
 
-            explicit_complete = state.get("hasCompleteText") or (progress == 100 and not state.get("hasUploadingText"))
+            explicit_complete = state.get("hasReuploadEntry") or state.get("hasCompleteText") or (progress == 100 and not state.get("hasUploadingText"))
             stable_ready = (
                 state.get("publishEnabled") and
                 state.get("hasEditor") and
