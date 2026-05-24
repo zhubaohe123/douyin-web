@@ -58,6 +58,7 @@ def init_db():
         account_id INTEGER,
         account_name TEXT,
         status TEXT DEFAULT 'pending',
+        current_step TEXT DEFAULT 'pending',
         error_msg TEXT,
         updated_at TEXT,
         FOREIGN KEY (task_id) REFERENCES publish_tasks (id) ON DELETE CASCADE,
@@ -65,6 +66,12 @@ def init_db():
     )
     """)
     
+    # Try adding current_step column if it's an existing database without this column
+    try:
+        cursor.execute("ALTER TABLE publish_jobs ADD COLUMN current_step TEXT DEFAULT 'pending'")
+    except sqlite3.OperationalError:
+        pass  # Column already exists
+        
     conn.commit()
     conn.close()
 
@@ -202,6 +209,27 @@ def update_publish_job(job_id: int, status: str, error_msg: Optional[str] = None
         SET status = ?, error_msg = ?, updated_at = ?
         WHERE id = ?
         """, (status, error_msg, now, job_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+def update_publish_job_step(job_id: int, step: str, status: Optional[str] = None, error_msg: Optional[str] = None):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    now = datetime.now().isoformat()
+    try:
+        if status:
+            cursor.execute("""
+            UPDATE publish_jobs 
+            SET current_step = ?, status = ?, error_msg = ?, updated_at = ?
+            WHERE id = ?
+            """, (step, status, error_msg, now, job_id))
+        else:
+            cursor.execute("""
+            UPDATE publish_jobs 
+            SET current_step = ?, updated_at = ?
+            WHERE id = ?
+            """, (step, now, job_id))
         conn.commit()
     finally:
         conn.close()

@@ -774,6 +774,167 @@
             line-height: 1.5;
             white-space: pre-wrap;
         }
+
+        /* High-tech glassmorphic step progress visualizer styling */
+        .stepper-section {
+            display: flex;
+            flex-direction: column;
+            gap: 1.25rem;
+            margin-bottom: 1.25rem;
+            background: rgba(255, 255, 255, 0.01);
+            border: 1px solid rgba(255, 255, 255, 0.04);
+            border-radius: 12px;
+            padding: 1.25rem;
+        }
+
+        .job-visualizer {
+            display: flex;
+            flex-direction: column;
+            gap: 0.75rem;
+            padding-bottom: 1rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+        }
+
+        .job-visualizer:last-child {
+            border-bottom: none;
+            padding-bottom: 0;
+        }
+
+        .job-account-info {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.85rem;
+        }
+
+        .job-account-name {
+            font-weight: 600;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .job-status-text {
+            font-size: 0.75rem;
+            font-weight: 700;
+        }
+
+        .stepper {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            position: relative;
+            padding: 0.5rem 0;
+        }
+
+        .step-node {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.4rem;
+            position: relative;
+            z-index: 2;
+            flex: 1;
+        }
+
+        .step-circle {
+            width: 1.75rem;
+            height: 1.75rem;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.75rem;
+            font-weight: 700;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border-color);
+            color: var(--text-muted);
+            transition: var(--transition);
+        }
+
+        .step-label {
+            font-size: 0.72rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            transition: var(--transition);
+            white-space: nowrap;
+        }
+
+        .step-line {
+            height: 2px;
+            background: rgba(255, 255, 255, 0.05);
+            flex-grow: 1;
+            margin: 0 -0.5rem;
+            position: relative;
+            top: -0.65rem;
+            z-index: 1;
+            transition: var(--transition);
+        }
+
+        /* Stepper states styling */
+        .step-node.pending .step-circle {
+            background: rgba(255, 255, 255, 0.03);
+            border-color: var(--border-color);
+            color: var(--text-muted);
+        }
+
+        .step-node.active .step-circle {
+            background: rgba(0, 243, 255, 0.1);
+            border-color: var(--secondary);
+            color: var(--secondary);
+            box-shadow: 0 0 12px var(--secondary-glow);
+            animation: pulseNode 1.5s infinite alternate;
+        }
+        
+        .step-node.active .step-label {
+            color: var(--secondary);
+            font-weight: 600;
+        }
+
+        .step-node.completed .step-circle {
+            background: rgba(46, 213, 115, 0.12);
+            border-color: var(--success);
+            color: var(--success);
+            box-shadow: 0 0 8px rgba(46, 213, 115, 0.15);
+        }
+
+        .step-node.completed .step-label {
+            color: var(--success);
+        }
+
+        .step-node.failed .step-circle {
+            background: rgba(255, 71, 87, 0.12);
+            border-color: var(--error);
+            color: var(--error);
+            box-shadow: 0 0 10px rgba(255, 71, 87, 0.2);
+        }
+
+        .step-node.failed .step-label {
+            color: var(--error);
+            font-weight: 600;
+        }
+
+        /* Color transitions for lines connecting steps */
+        .step-line.completed {
+            background: var(--success);
+            box-shadow: 0 0 4px rgba(46, 213, 115, 0.2);
+        }
+
+        .step-line.active {
+            background: var(--secondary);
+            box-shadow: 0 0 4px var(--secondary-glow);
+        }
+
+        .step-line.failed {
+            background: var(--error);
+            box-shadow: 0 0 4px rgba(255, 71, 87, 0.2);
+        }
+
+        @keyframes pulseNode {
+            from { transform: scale(1); box-shadow: 0 0 6px var(--secondary-glow); }
+            to { transform: scale(1.08); box-shadow: 0 0 16px var(--secondary-glow); }
+        }
         
         /* Empty states */
         .empty-state {
@@ -967,6 +1128,92 @@
         let selectedFile = null;
         let qrSessionId = null;
         let qrPollingTimer = null;
+        let openTaskId = null;
+
+        // Helper to generate visual steps HTML for each account's publish progress
+        function generateStepperHtml(job) {
+            const steps = [
+                { key: 'init', label: '初始化' },
+                { key: 'navigating', label: '打开网页' },
+                { key: 'uploading', label: '上传视频' },
+                { key: 'editing', label: '填写文案' },
+                { key: 'verifying', label: '安全验证' },
+                { key: 'completed', label: '发布完成' }
+            ];
+
+            const currentStep = job.current_step || 'pending';
+            const isFailed = job.status === 'failed';
+            const isCompleted = job.status === 'completed';
+            
+            // Find index of current step
+            let currentIndex = steps.findIndex(s => s.key === currentStep);
+            if (currentStep === 'pending') {
+                currentIndex = -1;
+            }
+
+            let html = '';
+            
+            steps.forEach((step, idx) => {
+                let nodeClass = 'pending';
+                
+                if (isCompleted) {
+                    nodeClass = 'completed';
+                } else if (isFailed) {
+                    if (currentIndex === -1 && idx === 0) {
+                        nodeClass = 'failed';
+                    } else if (idx < currentIndex) {
+                        nodeClass = 'completed';
+                    } else if (idx === currentIndex) {
+                        nodeClass = 'failed';
+                    } else {
+                        nodeClass = 'pending';
+                    }
+                } else {
+                    if (currentIndex !== -1) {
+                        if (idx < currentIndex) {
+                            nodeClass = 'completed';
+                        } else if (idx === currentIndex) {
+                            nodeClass = 'active';
+                        } else {
+                            nodeClass = 'pending';
+                        }
+                    } else {
+                        nodeClass = 'pending';
+                    }
+                }
+
+                html += `
+                    <div class="step-node ${nodeClass}" data-step="${step.key}">
+                        <div class="step-circle">${idx + 1}</div>
+                        <div class="step-label">${step.label}</div>
+                    </div>
+                `;
+                
+                if (idx < steps.length - 1) {
+                    let lineClass = 'pending';
+                    if (isCompleted) {
+                        lineClass = 'completed';
+                    } else if (isFailed) {
+                        if (idx < currentIndex) {
+                            lineClass = 'completed';
+                        } else if (idx === currentIndex) {
+                            lineClass = 'failed';
+                        }
+                    } else {
+                        if (currentIndex !== -1) {
+                            if (idx < currentIndex - 1) {
+                                lineClass = 'completed';
+                            } else if (idx === currentIndex - 1) {
+                                lineClass = 'active';
+                            }
+                        }
+                    }
+                    html += `<div class="step-line ${lineClass}"></div>`;
+                }
+            });
+
+            return html;
+        }
 
         // Init loads
         window.addEventListener('DOMContentLoaded', () => {
@@ -1465,6 +1712,45 @@
                     return `<span style="font-size: 0.8rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05); padding: 0.2rem 0.5rem; border-radius: 6px; display: inline-flex; gap: 0.4rem; align-items: center;">${job.account_name}: ${jobBadge}</span>`;
                 }).join(' ');
 
+                // Build Visual Stepper HTML for each job inside the log drawer
+                const jobVisualizersHtml = task.jobs.map(job => {
+                    let statusLabelText = '⏳ 准备排队中';
+                    let statusColor = 'var(--text-muted)';
+                    if (job.status === 'running') {
+                        statusLabelText = '⚙️ 正在自动化执行...';
+                        statusColor = 'var(--secondary)';
+                    }
+                    if (job.status === 'completed') {
+                        statusLabelText = '✅ 视频发布成功！';
+                        statusColor = 'var(--success)';
+                    }
+                    if (job.status === 'failed') {
+                        statusLabelText = `❌ 失败: ${job.error_msg || '未知执行异常'}`;
+                        statusColor = 'var(--error)';
+                    }
+                    if (job.status === 'waiting_verification') {
+                        statusLabelText = '🔑 安全校验：待手机扫码验证中';
+                        statusColor = 'var(--warning)';
+                    }
+
+                    return `
+                        <div class="job-visualizer">
+                            <div class="job-account-info">
+                                <div class="job-account-name">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--secondary);"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>
+                                    ${job.account_name}
+                                </div>
+                                <div class="job-status-text" style="color: ${statusColor};">
+                                    ${statusLabelText}
+                                </div>
+                            </div>
+                            <div class="stepper">
+                                ${generateStepperHtml(job)}
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+
                 return `
                     <div class="task-row">
                         <div class="task-summary" onclick="toggleLogsDrawer(${task.id})">
@@ -1484,7 +1770,10 @@
                                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted);"><polyline points="6 9 12 15 18 9"></polyline></svg>
                             </div>
                         </div>
-                        <div class="log-drawer" id="drawer-${task.id}">
+                        <div class="log-drawer" id="drawer-${task.id}" style="display: ${openTaskId === task.id ? 'block' : 'none'};">
+                            <div class="stepper-section">
+                                ${jobVisualizersHtml}
+                            </div>
                             <div class="log-terminal" id="terminal-${task.id}">${task.logs || '等待后台线程处理入库日志...'}</div>
                         </div>
                     </div>
@@ -1501,9 +1790,12 @@
             
             if (!isVisible) {
                 drawer.style.display = 'block';
+                openTaskId = taskId;
                 // Scroll terminal to bottom
                 const term = document.getElementById(`terminal-${taskId}`);
                 term.scrollTop = term.scrollHeight;
+            } else {
+                openTaskId = null;
             }
         }
 

@@ -96,7 +96,7 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
             
         account = db.get_account(account_id)
         if not account:
-            db.update_publish_job(job_id, "failed", "账号已被从系统删除")
+            db.update_publish_job_step(job_id, "init", "failed", "账号已被从系统删除")
             db.add_task_log(task_id, f"❌ 账号 ID {account_id} 在数据库中未找到，跳过发布。")
             fail_count += 1
             continue
@@ -105,12 +105,12 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
         
         # Short-circuit checking: if account's cookie status is not active, fail immediately and skip browser startup
         if account.get("status") != "active":
-            db.update_publish_job(job_id, "failed", "登录 Cookies 已过期或失效")
+            db.update_publish_job_step(job_id, "init", "failed", "登录 Cookies 已过期或失效")
             db.add_task_log(task_id, f"❌ 账号【{nickname}】: 检测到数据库中 Cookies 已标记为失效，自动跳过发布！")
             fail_count += 1
             continue
             
-        db.update_publish_job(job_id, "running")
+        db.update_publish_job_step(job_id, "init", "running")
         db.add_task_log(task_id, f"🎬 【账号: {nickname}】发布任务已挂起，正在启动隔离浏览器...")
         
         # Trigger Playwright publish execution
@@ -122,7 +122,7 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
         )
         
         if success:
-            db.update_publish_job(job_id, "completed")
+            db.update_publish_job_step(job_id, "completed", "completed")
             success_count += 1
         else:
             db.update_publish_job(job_id, "failed", error_msg)

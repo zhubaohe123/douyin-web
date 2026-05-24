@@ -350,6 +350,22 @@ class DouyinBrowserManager:
         cookies = account["cookies"]
         proxy = account["proxy"]
         
+        # Query job_id immediately to track visualization steps
+        job_id = None
+        try:
+            conn = db.get_db_connection()
+            cursor = conn.cursor()
+            cursor.execute("SELECT id FROM publish_jobs WHERE task_id = ? AND account_id = ?", (task_id, account_id))
+            row = cursor.fetchone()
+            if row:
+                job_id = row[0]
+            conn.close()
+        except Exception as ex:
+            logger.error(f"Failed to query job_id from SQLite at startup: {ex}")
+            
+        if job_id:
+            db.update_publish_job_step(job_id, "init")
+            
         db.add_task_log(task_id, f"账号【{nickname}】: 开始初始化浏览器上下文...")
         
         launch_args = [
@@ -389,6 +405,8 @@ class DouyinBrowserManager:
             db.add_task_log(task_id, f"账号【{nickname}】: 已成功注入登录 Cookies")
             
             # Navigate to Douyin Creator upload page
+            if job_id:
+                db.update_publish_job_step(job_id, "navigating")
             db.add_task_log(task_id, f"账号【{nickname}】: 正在导航至创作者中心上传页面...")
             await page.goto("https://creator.douyin.com/creator-micro/content/upload", timeout=45000, wait_until="domcontentloaded")
             await asyncio.sleep(4)
@@ -413,6 +431,8 @@ class DouyinBrowserManager:
                 await file_input.wait_for(state="attached", timeout=10000)
                 
             # Perform file upload
+            if job_id:
+                db.update_publish_job_step(job_id, "uploading")
             db.add_task_log(task_id, f"账号【{nickname}】: 正在传输视频文件：{os.path.basename(video_path)}")
             await file_input.set_input_files(video_path)
             db.add_task_log(task_id, f"账号【{nickname}】: 视频文件上传中，等待服务器响应...")
@@ -432,6 +452,8 @@ class DouyinBrowserManager:
                 db.add_task_log(task_id, f"账号【{nickname}】: ❌ 视频上传超时，未检测到成功响应！")
                 return False, "视频文件上传超时，服务器未能在120秒内确认上传成功"
                 
+            if job_id:
+                db.update_publish_job_step(job_id, "editing")
             db.add_task_log(task_id, f"账号【{nickname}】: 视频上传完毕！正在配置标题与话题...")
             await self._dismiss_modals(page, task_id)
             
@@ -515,18 +537,9 @@ class DouyinBrowserManager:
             if verification_triggered:
                 db.add_task_log(task_id, f"⚠️ 账号【{nickname}】: 触发安全发布验证！正在切换为二维码验证模式...")
                 
-                # Fetch job_id from SQLite to update status dynamically
-                job_id = None
-                try:
-                    conn = db.get_db_connection()
-                    cursor = conn.cursor()
-                    cursor.execute("SELECT id FROM publish_jobs WHERE task_id = ? AND account_id = ?", (task_id, account_id))
-                    row = cursor.fetchone()
-                    if row:
-                        job_id = row[0]
-                    conn.close()
-                except Exception as ex:
-                    logger.error(f"Failed to query job_id from SQLite: {ex}")
+                # Set step to verifying
+                if job_id:
+                    db.update_publish_job_step(job_id, "verifying")
                     
                 # Click "使用原设备扫码" to show the QR code
                 clicked_qr_mode = False
@@ -564,7 +577,7 @@ class DouyinBrowserManager:
                     base64_qr = f"data:image/png;base64,{base64.b64encode(screenshot_bytes).decode('utf-8')}"
                     
                     if job_id:
-                        db.update_publish_job(job_id, "waiting_verification", base64_qr)
+                        db.update_publish_job_step(job_id, "verifying", "waiting_verification", base64_qr)
                         db.add_task_log(task_id, f"账号【{nickname}】: 🔑 二维码获取成功！请前往控制台“发布日志监控”面板，点击该账号闪烁的【🔑 待验证】按钮扫码！")
                     else:
                         db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 二维码获取成功，但因内部参数缺失无法渲染至前端大盘！")
@@ -587,7 +600,8 @@ class DouyinBrowserManager:
                             
                     if is_verified:
                         if job_id:
-                            db.update_publish_job(job_id, "running")
+                            # Revert back to running status, next step is publishing final details
+                            db.update_publish_job_step(job_id, "editing", "running")
                         db.add_task_log(task_id, f"账号【{nickname}】: 🎉 手机端扫码安全校验通过！正在进行最终视频入库...")
                         await asyncio.sleep(6)
                     else:
@@ -611,6 +625,8 @@ class DouyinBrowserManager:
                 status="active"
             )
             
+            if job_id:
+                db.update_publish_job_step(job_id, "completed", "completed")
             db.add_task_log(task_id, f"账号【{nickname}】: ✅ 视频发布成功，Cookies 已自动更新！")
             return True, ""
             
