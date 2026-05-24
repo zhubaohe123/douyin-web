@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 import db
 from browser import DouyinBrowserManager, STEALTH_JS_PATH
+from duckduckgo_search import DDGS
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -79,6 +80,9 @@ class ProxyConfig(BaseModel):
 
 class QRRequest(BaseModel):
     proxy: Optional[ProxyConfig] = None
+
+class AIOptimizeRequest(BaseModel):
+    text: str
 
 # --- BACKGROUND PUBLISH WORKER ---
 
@@ -390,6 +394,33 @@ async def get_login_status(session_id: str):
     """
     status = await browser_manager.check_login_status(session_id)
     return JSONResponse(content=status)
+
+@app.post("/api/ai_optimize_text")
+async def ai_optimize_text(request: AIOptimizeRequest):
+    """
+    Uses DuckDuckGo's free AI chat to optimize the video description.
+    """
+    if not request.text or not request.text.strip():
+        raise HTTPException(status_code=400, detail="原始文案不能为空")
+        
+    prompt = f"""你是一个资深的抖音爆款操盘手。请将用户的简单描述扩写为具有‘网感’的抖音视频文案，适当加入 emoji，并在末尾添加 3-5 个热门相关话题（带 # 号）。
+    要求：
+    1. 直接输出最终的文案内容，不要包含任何如“好的”、“这是优化后的文案”等废话解释。
+    2. 不要使用引号包裹回复。
+    3. 风格必须吸引眼球、能够引发用户共鸣或好奇心。
+    
+    用户的原始描述是：
+    {request.text}"""
+    
+    try:
+        # Using DDGS().chat, which defaults to gpt-4o-mini
+        result = DDGS().chat(prompt, model="gpt-4o-mini")
+        if not result:
+            raise Exception("AI 返回空结果")
+        return {"success": True, "optimized_text": result.strip()}
+    except Exception as e:
+        logger.error(f"AI Optimization Error: {e}")
+        raise HTTPException(status_code=500, detail=f"AI 优化请求失败: {str(e)}")
 
 @app.post("/api/publish")
 async def publish_video_bulk(

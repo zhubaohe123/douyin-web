@@ -1039,8 +1039,13 @@
                         </div>
                         
                         <div class="input-group">
-                            <span class="input-label">✍️ 视频发布文案 (可添加话题如 #科技 #生活)</span>
-                            <textarea id="publish-title" class="input-field" rows="4" placeholder="填写视频简介，添加话题或艾特好友，例如：买手机不要再踩坑了！#科技数码 #手机推荐" required></textarea>
+                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                                <span class="input-label" style="margin-bottom: 0;">✍️ 视频发布文案 (可添加话题如 #科技 #生活)</span>
+                                <button type="button" class="btn" id="btn-ai-optimize" onclick="optimizeTextWithAI()" style="padding: 0.3rem 0.8rem; font-size: 0.8rem; background: linear-gradient(135deg, #a855f7, #ec4899); border: none; box-shadow: 0 0 10px rgba(236, 72, 153, 0.3); transition: all 0.2s;">
+                                    ✨ AI 智能爆款优化
+                                </button>
+                            </div>
+                            <textarea id="publish-title" class="input-field" rows="4" placeholder="填写简单的视频简介，点击右上角 AI 按钮自动优化（自动扩写、加 emoji 和热门话题）" required></textarea>
                         </div>
                         
                         <button type="submit" class="btn" style="width: fit-content; padding: 0.8rem 2.5rem; margin-top: 1rem;">
@@ -1847,6 +1852,49 @@
 
         function closeVerificationModal() {
             document.getElementById('publish-verify-modal').style.display = 'none';
+        }
+        async function optimizeTextWithAI() {
+            const titleEl = document.getElementById("publish-title");
+            const btnEl = document.getElementById("btn-ai-optimize");
+            const originalText = titleEl.value.trim();
+            
+            if (!originalText) {
+                alert("请先输入简单的文案描述，AI 才能帮您优化！");
+                titleEl.focus();
+                return;
+            }
+            
+            const originalBtnHtml = btnEl.innerHTML;
+            btnEl.disabled = true;
+            btnEl.innerHTML = '<span class="loading-spinner" style="width: 12px; height: 12px; border-width: 1.5px; border-top-color: #fff; display: inline-block; vertical-align: middle; margin-right: 0.25rem;"></span> 脑暴中...';
+            btnEl.style.opacity = '0.7';
+            
+            try {
+                const response = await fetch('/api/ai_optimize_text', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ text: originalText })
+                });
+                
+                const data = await response.json();
+                if (response.ok && data.success) {
+                    titleEl.value = data.optimized_text;
+                    // Flash success effect
+                    titleEl.style.transition = 'background-color 0.3s';
+                    titleEl.style.backgroundColor = 'rgba(236, 72, 153, 0.1)';
+                    setTimeout(() => {
+                        titleEl.style.backgroundColor = 'rgba(255, 255, 255, 0.05)';
+                    }, 500);
+                } else {
+                    alert("AI 优化失败: " + (data.detail || '未知错误'));
+                }
+            } catch (error) {
+                alert("网络错误: " + error.message);
+            } finally {
+                btnEl.disabled = false;
+                btnEl.innerHTML = originalBtnHtml;
+                btnEl.style.opacity = '1';
+            }
         }
     </script>
 </body>
