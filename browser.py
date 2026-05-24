@@ -620,7 +620,7 @@ class DouyinBrowserManager:
 
     # --- VIDEO PUBLISHING AUTOMATION ---
 
-    async def publish_video(self, account_id: int, video_path: str, title: str, task_id: int) -> Tuple[bool, str]:
+    async def publish_video(self, account_id: int, video_path: str, title: str, task_id: int, settings: Optional[dict] = None) -> Tuple[bool, str]:
         """
         Performs the complete video uploading & publishing flow for a single account
         using Playwright, loaded cookies, and optional account proxy.
@@ -778,7 +778,26 @@ class DouyinBrowserManager:
             db.add_task_log(task_id, f"账号【{nickname}】: 视频上传完毕！正在配置标题与话题...")
             await self._dismiss_modals(page, task_id)
             
-            # Locate Title / Description text area
+            if settings is None:
+                settings = {}
+
+            # 1. 作品标题与描述
+            post_title = settings.get("title", "").strip() or title
+            post_desc = settings.get("description", "").strip() or title
+
+            # 如果页面有独立的“作品标题”输入框，先填写标题
+            try:
+                title_input = page.locator('input[placeholder*="作品标题"], input[placeholder*="填写作品标题"]').first
+                if await title_input.count() > 0 and await title_input.is_visible():
+                    await self._click_humanlike(page, title_input)
+                    await page.keyboard.press("Control+A")
+                    await page.keyboard.press("Backspace")
+                    await title_input.type(post_title[:30], delay=50)
+                    db.add_task_log(task_id, f"账号【{nickname}】: 已设置作品标题：【{post_title[:30]}】")
+            except Exception as e:
+                logger.error(f"Error setting separate title: {e}")
+
+            # 填写作品描述/简介
             editor = None
             for selector in [
                 'div[role="textbox"]',
@@ -800,21 +819,325 @@ class DouyinBrowserManager:
                     
             if not editor:
                 db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 未能精确定位到简介输入框，尝试使用万能输入...")
-                # Try clicking and typing globally or targeting body
                 await page.keyboard.press("Tab")
                 await asyncio.sleep(1)
             else:
                 await self._click_humanlike(page, editor)
                 await asyncio.sleep(0.5)
-                # Select all and delete default or existing text
                 await page.keyboard.press("Control+A")
                 await page.keyboard.press("Backspace")
                 await asyncio.sleep(0.5)
-                # Type title slowly to trigger suggestion drop-downs naturally
-                await editor.type(title, delay=100)
-                await asyncio.sleep(2)
+                await editor.type(post_desc, delay=50)
+                await asyncio.sleep(1)
+                db.add_task_log(task_id, f"账号【{nickname}】: 已设置作品描述内容。")
+
+            # 2. 设置自定义封面
+            cover_image_path = settings.get("cover_image_path")
+            if cover_image_path and os.path.exists(cover_image_path):
+                db.add_task_log(task_id, f"账号【{nickname}】: 检测到自定义封面图片，开始配置...")
+                cover_btn = None
+                for selector in ['text="选择封面"', 'text="设置封面"', 'text="修改封面"', 'div:has-text("选择封面")', 'div:has-text("设置封面")']:
+                    try:
+                        loc = page.locator(selector).first
+                        if await loc.count() > 0 and await loc.is_visible():
+                            cover_btn = loc
+                            break
+                    except Exception:
+                        continue
                 
-            db.add_task_log(task_id, f"账号【{nickname}】: 简介配置完毕。正在触发发布...")
+                if cover_btn:
+                    try:
+                        await self._click_humanlike(page, cover_btn)
+                        await asyncio.sleep(3)
+                        
+                        # 查找模态框里的文件上传 input
+                        cover_upload_input = page.locator('div[class*="modal"] input[type="file"]').first
+                        if not await cover_upload_input.count():
+                            cover_upload_input = page.locator('input[type="file"]').last
+                            
+                        if await cover_upload_input.count() > 0:
+                            await cover_upload_input.set_input_files(cover_image_path)
+                            await asyncio.sleep(4)
+                            
+                            # 点击“完成”或“确定”保存封面
+                            confirm_btn = None
+                            for selector in ['div[class*="modal"] button:has-text("完成")', 'button:has-text("完成")', 'button:has-text("确定")', 'div[class*="modal"] button:has-text("确定")']:
+                                try:
+                                    loc = page.locator(selector).first
+                                    if await loc.count() > 0 and await loc.is_visible() and await loc.is_enabled():
+                                        confirm_btn = loc
+                                        break
+                                except Exception:
+                                    continue
+                            if confirm_btn:
+                                await self._click_humanlike(page, confirm_btn)
+                                await asyncio.sleep(2)
+                                db.add_task_log(task_id, f"账号【{nickname}】: 自定义封面已上传并应用成功！")
+                            else:
+                                db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 未能找到封面裁切完成按钮，尝试回车键确认...")
+                                await page.keyboard.press("Enter")
+                                await asyncio.sleep(2)
+                        else:
+                            db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 未能定位到封面模态框的文件上传 input。")
+                    except Exception as ce:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 自定义封面上传发生异常: {str(ce)}")
+                else:
+                    db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 页面上没有找到【设置封面】按钮。")
+
+            # 3. 添加合集
+            collection_name = settings.get("collection", "").strip()
+            if collection_name:
+                db.add_task_log(task_id, f"账号【{nickname}】: 开始检索并设置视频合集：【{collection_name}】...")
+                col_btn = page.locator('div:has-text("添加合集")').locator('.semi-select').first
+                if not await col_btn.count():
+                    col_btn = page.locator('.semi-select[placeholder*="合集"]').first
+                if not await col_btn.count():
+                    col_btn = page.locator('text="请选择合集"').first
+                
+                if await col_btn.count() > 0:
+                    try:
+                        await self._click_humanlike(page, col_btn)
+                        await asyncio.sleep(2)
+                        search_input = page.locator('input[placeholder*="搜索"]').first
+                        if await search_input.count() > 0 and await search_input.is_visible():
+                            await search_input.type(collection_name)
+                            await asyncio.sleep(1.5)
+                        else:
+                            await page.keyboard.type(collection_name)
+                            await asyncio.sleep(1.5)
+                            
+                        option = page.locator(f'div[role="listbox"] div[role="option"]:has-text("{collection_name}")').first
+                        if not await option.count():
+                            option = page.locator('div[role="listbox"] div[role="option"]').first
+                            
+                        if await option.count() > 0:
+                            await self._click_humanlike(page, option)
+                            await asyncio.sleep(1)
+                            db.add_task_log(task_id, f"账号【{nickname}】: 已成功选择合集：【{collection_name}】")
+                        else:
+                            db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 检索不到合集【{collection_name}】，跳过设置。")
+                            await page.keyboard.press("Escape")
+                    except Exception as col_err:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 设置合集出错: {str(col_err)}")
+                        await page.keyboard.press("Escape")
+                else:
+                    db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 无法找到“添加合集”下拉项，跳过。")
+
+            # 4. 自主声明
+            decl = settings.get("declaration", "none")
+            if decl != "none":
+                db.add_task_log(task_id, f"账号【{nickname}】: 正在设置自主声明/AI内容声明...")
+                
+                ai_switch_clicked = False
+                if decl == "ai":
+                    ai_switch = None
+                    for selector in ['text="视频由AI生成"', 'text="人工智能生成"', 'text="AI内容声明"', 'span:has-text("视频由AI生成")']:
+                        try:
+                            loc = page.locator(selector).first
+                            if await loc.count() > 0 and await loc.is_visible():
+                                ai_switch = loc
+                                break
+                        except Exception:
+                            continue
+                    
+                    if ai_switch:
+                        try:
+                            parent_div = ai_switch.locator("xpath=..").locator(".semi-switch").first
+                            if not await parent_div.count():
+                                parent_div = ai_switch.locator("xpath=ancestor::div[contains(@class, 'switch') or *[contains(@class, 'switch')]]").first
+                            
+                            if await parent_div.count() > 0:
+                                checked_status = await parent_div.get_attribute("class") or ""
+                                if "checked" not in checked_status:
+                                    await self._click_humanlike(page, parent_div)
+                                    await asyncio.sleep(1)
+                                    db.add_task_log(task_id, f"账号【{nickname}】: 已勾选【视频由AI生成】开关！")
+                                else:
+                                    db.add_task_log(task_id, f"账号【{nickname}】: 【视频由AI生成】已处于开启状态。")
+                                ai_switch_clicked = True
+                        except Exception as e:
+                            logger.error(f"Error toggling AI switch: {e}")
+                
+                if not ai_switch_clicked:
+                    select_el = page.locator('div:has-text("自主声明")').locator('.semi-select').first
+                    if not await select_el.count():
+                        select_el = page.locator('.semi-select[placeholder*="自主声明"]').first
+                    if not await select_el.count():
+                        select_el = page.locator('text="请选择自主声明"').first
+                        
+                    if await select_el.count() > 0:
+                        try:
+                            await self._click_humanlike(page, select_el)
+                            await asyncio.sleep(2)
+                            
+                            target_text = "原创" if decl == "original" else "广告" if decl == "ad" else "AI"
+                            option = page.locator(f'div[role="listbox"] div[role="option"]:has-text("{target_text}")').first
+                            if not await option.count():
+                                option = page.locator('div[role="listbox"] div[role="option"]').first
+                                
+                            if await option.count() > 0:
+                                await self._click_humanlike(page, option)
+                                await asyncio.sleep(1)
+                                db.add_task_log(task_id, f"账号【{nickname}】: 自主声明已被设置为【{target_text}】。")
+                            else:
+                                db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 无法在声明选项中找到【{target_text}】。")
+                                await page.keyboard.press("Escape")
+                        except Exception as decl_err:
+                            db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 设置自主声明出错: {str(decl_err)}")
+                            await page.keyboard.press("Escape")
+
+            # 5. 地理位置/添加标签
+            location = settings.get("location", "").strip()
+            if location:
+                db.add_task_log(task_id, f"账号【{nickname}】: 正在设置地理位置：【{location}】...")
+                input_el = page.locator('input[placeholder*="输入地理位置"]').first
+                if not await input_el.count():
+                    btn = page.locator('span:has-text("输入地理位置")').first
+                    if await btn.count() > 0:
+                        try:
+                            await self._click_humanlike(page, btn)
+                            await asyncio.sleep(1.5)
+                            input_el = page.locator('input[placeholder*="输入地理位置"]').first
+                        except Exception:
+                            pass
+                
+                if await input_el.count() > 0 and await input_el.is_visible():
+                    try:
+                        await self._click_humanlike(page, input_el)
+                        await page.keyboard.press("Control+A")
+                        await page.keyboard.press("Backspace")
+                        await input_el.type(location, delay=50)
+                        await asyncio.sleep(2.5)
+                        
+                        option = page.locator('div[role="listbox"] div[role="option"]').first
+                        if await option.count() > 0:
+                            await self._click_humanlike(page, option)
+                            await asyncio.sleep(1)
+                            db.add_task_log(task_id, f"账号【{nickname}】: 地理位置已成功关联：【{location}】。")
+                        else:
+                            db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 未搜索到匹配的位置，跳过设置。")
+                            await page.keyboard.press("Escape")
+                    except Exception as loc_err:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 关联位置出错: {str(loc_err)}")
+                        await page.keyboard.press("Escape")
+                else:
+                    db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 无法定位到输入地理位置框，跳过。")
+
+            # 6. 同时发布（西瓜/头条）
+            sync = settings.get("sync_publish", False)
+            if sync:
+                db.add_task_log(task_id, f"账号【{nickname}】: 正在开启【同时发布到】开关...")
+                sync_label = page.locator('text="同时发布到"').first
+                if not await sync_label.count():
+                    sync_label = page.locator('text="同时发布"').first
+                
+                sync_clicked = False
+                if await sync_label.count() > 0 and await sync_label.is_visible():
+                    try:
+                        parent_div = sync_label.locator("xpath=..").locator(".semi-switch").first
+                        if await parent_div.count() > 0:
+                            checked_status = await parent_div.get_attribute("class") or ""
+                            if "checked" not in checked_status:
+                                await self._click_humanlike(page, parent_div)
+                                await asyncio.sleep(1)
+                                db.add_task_log(task_id, f"账号【{nickname}】: 已勾选同时发布！")
+                            else:
+                                db.add_task_log(task_id, f"账号【{nickname}】: 同时发布开关已是开启状态。")
+                            sync_clicked = True
+                    except Exception:
+                        pass
+                
+                if not sync_clicked:
+                    try:
+                        third_part_element = '[class^="info"] > [class^="first-part"] div div.semi-switch'
+                        if await page.locator(third_part_element).count():
+                            checked_status = await page.eval_on_selector(third_part_element, "div => div.className")
+                            if "semi-switch-checked" not in checked_status:
+                                await page.locator(third_part_element).locator("input.semi-switch-native-control").click()
+                                await asyncio.sleep(1)
+                                db.add_task_log(task_id, f"账号【{nickname}】: 已成功勾选同步发布！")
+                    except Exception:
+                        pass
+
+            # 7. 谁可以看 (公开 / 好友 / 仅自己可见)
+            vis = settings.get("visibility", "public")
+            vis_map = {"public": "公开", "friends": "好友", "private": "仅自己可见"}
+            vis_text = vis_map.get(vis, "公开")
+            if vis != "public":
+                db.add_task_log(task_id, f"账号【{nickname}】: 正在设置可见性为：【{vis_text}】...")
+                vis_btn = page.locator(f'[class*="radio"]:has-text("{vis_text}")').first
+                if not await vis_btn.count():
+                    vis_btn = page.locator(f'label:has-text("{vis_text}")').first
+                
+                if await vis_btn.count() > 0:
+                    try:
+                        await self._click_humanlike(page, vis_btn)
+                        await asyncio.sleep(1)
+                        db.add_task_log(task_id, f"账号【{nickname}】: 已切换可见范围为：【{vis_text}】。")
+                    except Exception as vis_err:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 切换可见范围出错: {str(vis_err)}")
+
+            # 8. 保存权限 (允许 / 不允许 下载)
+            save_perm = settings.get("save_permission", "allow")
+            save_text = "允许" if save_perm == "allow" else "不允许"
+            if save_perm != "allow":
+                db.add_task_log(task_id, f"账号【{nickname}】: 正在设置作品保存下载权限为【{save_text}】...")
+                save_section = page.locator('div:has-text("保存权限")').first
+                save_btn = None
+                if await save_section.count() > 0:
+                    save_btn = save_section.locator(f'[class*="radio"]:has-text("{save_text}")').first
+                    if not await save_btn.count():
+                        save_btn = save_section.locator(f'label:has-text("{save_text}")').first
+                
+                if not save_btn or not await save_btn.count():
+                    save_btn = page.locator(f'[class*="radio"]:has-text("{save_text}")').first
+                
+                if await save_btn.count() > 0:
+                    try:
+                        await self._click_humanlike(page, save_btn)
+                        await asyncio.sleep(1)
+                        db.add_task_log(task_id, f"账号【{nickname}】: 已设置保存下载权限：【{save_text}】。")
+                    except Exception as save_err:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 设置保存权限出错: {str(save_err)}")
+
+            # 9. 定时发布
+            time_type = settings.get("publish_time_type", "immediate")
+            scheduled_time = settings.get("scheduled_time")
+            if time_type == "scheduled" and scheduled_time:
+                db.add_task_log(task_id, f"账号【{nickname}】: 正在设置定时发布为：【{scheduled_time}】...")
+                time_btn = page.locator("[class^='radio']:has-text('定时发布')").first
+                if not await time_btn.count():
+                    time_btn = page.locator("label:has-text('定时发布')").first
+                
+                if await time_btn.count() > 0:
+                    try:
+                        await self._click_humanlike(page, time_btn)
+                        await asyncio.sleep(2)
+                        
+                        time_input = page.locator('.semi-input[placeholder="日期和时间"]').first
+                        if not await time_input.count():
+                            time_input = page.locator('input[placeholder*="日期"]').first
+                            
+                        if await time_input.count() > 0:
+                            await self._click_humanlike(page, time_input)
+                            await asyncio.sleep(0.5)
+                            await page.keyboard.press("Control+A")
+                            await page.keyboard.press("Backspace")
+                            await asyncio.sleep(0.5)
+                            
+                            formatted_time = scheduled_time.replace("T", " ")[:16] # YYYY-MM-DD HH:MM
+                            await page.keyboard.type(formatted_time)
+                            await page.keyboard.press("Enter")
+                            await asyncio.sleep(1.5)
+                            db.add_task_log(task_id, f"账号【{nickname}】: 定时发布已设置成功！【{formatted_time}】。")
+                        else:
+                            db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 定时发布输入框未找到。")
+                    except Exception as st_err:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 设定发布时间时出错: {str(st_err)}")
+                else:
+                    db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 未能找到“定时发布”单选开关。")
+
+            db.add_task_log(task_id, f"账号【{nickname}】: 所有发布高级配置完成。正在触发发布...")
             await self._dismiss_modals(page, task_id)
             
             # Locate and click the "发布" (Publish) button

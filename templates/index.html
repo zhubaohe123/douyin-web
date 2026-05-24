@@ -936,20 +936,226 @@
             to { transform: scale(1.08); box-shadow: 0 0 16px var(--secondary-glow); }
         }
         
-        /* Empty states */
-        .empty-state {
-            text-align: center;
-            padding: 4rem 2rem;
-            color: var(--text-muted);
+        /* Advanced Settings Styles */
+        .advanced-settings-card {
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border-color);
+            border-radius: 12px;
+            padding: 1.5rem;
+            margin-top: 1rem;
             display: flex;
             flex-direction: column;
-            align-items: center;
-            gap: 1rem;
+            gap: 1.25rem;
         }
         
-        .empty-icon {
-            font-size: 3rem;
-            opacity: 0.3;
+        .settings-card-title {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #fff;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 0.75rem;
+            margin-bottom: 0.25rem;
+        }
+
+        .settings-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.25rem;
+        }
+
+        @media (max-width: 768px) {
+            .settings-row {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        .setting-item {
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .setting-label {
+            font-size: 0.82rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            display: flex;
+            align-items: center;
+            gap: 0.25rem;
+        }
+
+        .setting-label-icon {
+            font-size: 0.9rem;
+        }
+
+        /* Segmented Radio Controls */
+        .segmented-control {
+            display: flex;
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 2px;
+            gap: 2px;
+            width: 100%;
+        }
+
+        .segmented-control label {
+            flex: 1;
+            text-align: center;
+            padding: 0.5rem;
+            font-size: 0.8rem;
+            font-weight: 500;
+            color: var(--text-muted);
+            cursor: pointer;
+            border-radius: 6px;
+            transition: var(--transition);
+            user-select: none;
+        }
+
+        .segmented-control input[type="radio"] {
+            display: none;
+        }
+
+        .segmented-control input[type="radio"]:checked + label {
+            background: linear-gradient(135deg, var(--primary), rgba(255, 46, 99, 0.6));
+            color: #fff;
+            box-shadow: 0 2px 8px rgba(255, 46, 99, 0.25);
+        }
+
+        /* File Upload Preview Styles */
+        .cover-upload-area {
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+
+        .cover-preview-box {
+            width: 80px;
+            height: 80px;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+            background: rgba(255, 255, 255, 0.02);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            flex-shrink: 0;
+            position: relative;
+        }
+
+        .cover-preview-box img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .cover-preview-box .placeholder {
+            font-size: 1.5rem;
+            color: var(--text-muted);
+            opacity: 0.5;
+        }
+
+        .cover-upload-btn-wrapper {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+        }
+
+        .btn-small-upload {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border-color);
+            color: var(--text-main);
+            padding: 0.4rem 0.8rem;
+            font-size: 0.8rem;
+            border-radius: 6px;
+            cursor: pointer;
+            text-align: center;
+            transition: var(--transition);
+            display: inline-block;
+            width: fit-content;
+        }
+
+        .btn-small-upload:hover {
+            background: rgba(255, 255, 255, 0.1);
+            border-color: var(--text-muted);
+        }
+
+        /* Toggle switch */
+        .toggle-switch-wrapper {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: rgba(255, 255, 255, 0.02);
+            border: 1px solid var(--border-color);
+            padding: 0.5rem 0.75rem;
+            border-radius: 8px;
+            height: 38px;
+        }
+
+        .switch-control {
+            position: relative;
+            display: inline-block;
+            width: 38px;
+            height: 20px;
+        }
+
+        .switch-control input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+
+        .switch-slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: rgba(255,255,255,0.1);
+            transition: .3s;
+            border-radius: 20px;
+        }
+
+        .switch-slider:before {
+            position: absolute;
+            content: "";
+            height: 14px;
+            width: 14px;
+            left: 3px;
+            bottom: 3px;
+            background-color: white;
+            transition: .3s;
+            border-radius: 50%;
+        }
+
+        .switch-control input:checked + .switch-slider:before {
+            transform: translateX(18px);
+        }
+
+        /* Collapsible Section Transition */
+        .collapsible-content {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.3s ease-out;
+        }
+
+        .collapsible-content.expanded {
+            max-height: 1000px;
+        }
+
+        /* Character Counter */
+        .counter-wrapper {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            margin-top: 2px;
         }
     </style>
 </head>
@@ -1022,6 +1228,7 @@
                 
                 <form id="publish-form" class="publish-form" onsubmit="handlePublish(event)">
                     <div class="publish-main">
+                        <!-- Video Upload Card -->
                         <div class="input-group">
                             <span class="input-label">🎥 上传视频文件 (MP4 格式)</span>
                             <div class="dropzone" id="dropzone" onclick="document.getElementById('video-input').click()">
@@ -1038,14 +1245,135 @@
                             <input type="file" id="video-input" accept="video/mp4" style="display: none" onchange="handleFileSelect(this)">
                         </div>
                         
+                        <!-- Title Card -->
+                        <div class="input-group">
+                            <span class="input-label">作品标题 (选填)</span>
+                            <input type="text" id="publish-work-title" class="input-field" maxlength="30" placeholder="好的标题更能吸引推荐流量哦（最多 30 个字）" oninput="updateTitleCharCount()">
+                            <div class="counter-wrapper">
+                                <span>推荐使用吸引眼球的爆款词</span>
+                                <span id="title-char-count">0/30</span>
+                            </div>
+                        </div>
+
+                        <!-- Description & Tags Card -->
                         <div class="input-group">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
-                                <span class="input-label" style="margin-bottom: 0;">✍️ 视频发布文案 (可添加话题如 #科技 #生活)</span>
+                                <span class="input-label" style="margin-bottom: 0;">✍️ 作品描述与简介 (必填)</span>
                                 <button type="button" class="btn" id="btn-ai-optimize" onclick="optimizeTextWithAI()" style="padding: 0.3rem 0.8rem; font-size: 0.8rem; background: linear-gradient(135deg, #a855f7, #ec4899); border: none; box-shadow: 0 0 10px rgba(236, 72, 153, 0.3); transition: all 0.2s;">
                                     ✨ AI 智能爆款优化
                                 </button>
                             </div>
-                            <textarea id="publish-title" class="input-field" rows="4" placeholder="填写简单的视频简介，点击右上角 AI 按钮自动优化（自动扩写、加 emoji 和热门话题）" required></textarea>
+                            <textarea id="publish-title" class="input-field" rows="4" placeholder="填写作品的视频简介、描述，并在末尾加上 #话题 以及 @好友 等" required oninput="updateDescCharCount()"></textarea>
+                            <div class="counter-wrapper">
+                                <span>可添加多个相关热门话题以增加视频曝光度</span>
+                                <span id="desc-char-count">0/1000</span>
+                            </div>
+                        </div>
+
+                        <!-- Advanced Settings Accordion Card -->
+                        <div class="advanced-settings-card">
+                            <div class="settings-card-title">
+                                <span class="setting-label-icon">⚙️</span>
+                                <span>高级发布选项配置（对齐创作者平台）</span>
+                            </div>
+
+                            <!-- Row 1: Cover and Collection -->
+                            <div class="settings-row">
+                                <div class="setting-item">
+                                    <span class="setting-label">🖼️ 自定义封面设置</span>
+                                    <div class="cover-upload-area">
+                                        <div class="cover-preview-box" id="cover-preview-wrapper" onclick="document.getElementById('cover-image-input').click()">
+                                            <div class="placeholder" id="cover-placeholder">➕</div>
+                                            <img id="cover-preview-img" style="display: none;">
+                                        </div>
+                                        <div class="cover-upload-btn-wrapper">
+                                            <button type="button" class="btn-small-upload" onclick="document.getElementById('cover-image-input').click()">
+                                                选择封面文件
+                                            </button>
+                                            <span style="font-size: 0.72rem; color: var(--text-muted)">支持 JPG、PNG 等格式，不设则自动截取第一帧或推荐封面</span>
+                                        </div>
+                                        <input type="file" id="cover-image-input" accept="image/*" style="display: none" onchange="handleCoverSelect(this)">
+                                    </div>
+                                </div>
+                                <div class="setting-item">
+                                    <span class="setting-label">📂 添加到合集</span>
+                                    <input type="text" id="publish-collection" class="input-field" placeholder="请键入合集完整名称（若有）" style="height: 38px;">
+                                    <span style="font-size: 0.72rem; color: var(--text-muted)">如：『干货教程』，若填错或账号没有该合集则自动忽略</span>
+                                </div>
+                            </div>
+
+                            <!-- Row 2: Self Declaration & Location -->
+                            <div class="settings-row">
+                                <div class="setting-item">
+                                    <span class="setting-label">🏷️ 作品自主声明</span>
+                                    <select id="publish-declaration" class="input-field" style="height: 38px; padding: 0.5rem; background-color: rgba(255,255,255,0.02); color: #fff;">
+                                        <option value="none" style="background-color: var(--bg-color)">不进行声明</option>
+                                        <option value="ai" style="background-color: var(--bg-color)">🤖 视频由AI生成 / 包含AI内容声明</option>
+                                        <option value="original" style="background-color: var(--bg-color)">✨ 该视频为原创作品</option>
+                                        <option value="ad" style="background-color: var(--bg-color)">📢 视频包含推广/商业广告</option>
+                                    </select>
+                                </div>
+                                <div class="setting-item">
+                                    <span class="setting-label">📍 地理位置定位</span>
+                                    <input type="text" id="publish-location" class="input-field" placeholder="输入并检索地理位置名称" style="height: 38px;">
+                                </div>
+                            </div>
+
+                            <!-- Row 3: Sync Toutiao & Visibility -->
+                            <div class="settings-row">
+                                <div class="setting-item">
+                                    <span class="setting-label">📲 同步发布至其他平台</span>
+                                    <div class="toggle-switch-wrapper">
+                                        <span style="font-size: 0.8rem; color: var(--text-main);">同时发布到西瓜视频与今日头条</span>
+                                        <label class="switch-control">
+                                            <input type="checkbox" id="publish-sync">
+                                            <span class="switch-slider"></span>
+                                        </label>
+                                    </div>
+                                </div>
+                                <div class="setting-item">
+                                    <span class="setting-label">👥 谁可以看此视频</span>
+                                    <div class="segmented-control">
+                                        <input type="radio" id="vis-public" name="visibility" value="public" checked>
+                                        <label for="vis-public">公开</label>
+                                        <input type="radio" id="vis-friends" name="visibility" value="friends">
+                                        <label for="vis-friends">好友可见</label>
+                                        <input type="radio" id="vis-private" name="visibility" value="private">
+                                        <label for="vis-private">仅自己可见</label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Row 4: Save Permission & Publish Time -->
+                            <div class="settings-row">
+                                <div class="setting-item">
+                                    <span class="setting-label">📥 允许他人保存与下载视频</span>
+                                    <div class="segmented-control">
+                                        <input type="radio" id="save-allow" name="save-permission" value="allow" checked>
+                                        <label for="save-allow">允许下载</label>
+                                        <input type="radio" id="save-disallow" name="save-permission" value="disallow">
+                                        <label for="save-disallow">禁止下载</label>
+                                    </div>
+                                </div>
+                                <div class="setting-item">
+                                    <span class="setting-label">⏳ 发布时机设置</span>
+                                    <div class="segmented-control">
+                                        <input type="radio" id="time-immediate" name="publish-time-type" value="immediate" checked onchange="toggleScheduledTimeInput(this)">
+                                        <label for="time-immediate">立即发布</label>
+                                        <input type="radio" id="time-scheduled" name="publish-time-type" value="scheduled" onchange="toggleScheduledTimeInput(this)">
+                                        <label for="time-scheduled">定时发布</label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Scheduled Time Picker Slider Panel -->
+                            <div class="collapsible-content" id="scheduled-time-panel">
+                                <div class="setting-item" style="margin-top: 0.5rem;">
+                                    <span class="setting-label" style="color: var(--secondary)">⏰ 设定定时发布时间</span>
+                                    <input type="datetime-local" id="publish-scheduled-time" class="input-field" style="height: 38px; color: #fff; padding: 0.5rem; background-color: rgba(255,255,255,0.02);">
+                                    <span style="font-size: 0.72rem; color: var(--text-muted)">说明：按照抖音规定，定时时间必须设在从当前起 <b>2 小时后</b> 到 <b>14 天内</b> 的区间内。</span>
+                                </div>
+                            </div>
                         </div>
                         
                         <button type="submit" class="btn" style="width: fit-content; padding: 0.8rem 2.5rem; margin-top: 1rem;">
@@ -1277,6 +1605,8 @@
         
         function renderAccountsGrid() {
             const container = document.getElementById('accounts-container');
+            const currentScrollY = window.scrollY || document.documentElement.scrollTop;
+            
             if (accounts.length === 0) {
                 container.innerHTML = `
                     <div class="empty-state" style="grid-column: 1/-1">
@@ -1333,6 +1663,8 @@
                     </div>
                 `;
             }).join('');
+            
+            window.scrollTo(0, currentScrollY);
         }
 
         async function deleteAccount(id) {
@@ -1626,6 +1958,45 @@
                 document.querySelector('.dropzone-icon').style.color = 'var(--success)';
             }
         }
+
+        // Character count and preview helper functions
+        function updateTitleCharCount() {
+            const len = document.getElementById('publish-work-title').value.length;
+            document.getElementById('title-char-count').innerText = `${len}/30`;
+        }
+
+        function updateDescCharCount() {
+            const len = document.getElementById('publish-title').value.length;
+            document.getElementById('desc-char-count').innerText = `${len}/1000`;
+        }
+
+        function handleCoverSelect(input) {
+            const file = input.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    const img = document.getElementById('cover-preview-img');
+                    img.src = e.target.result;
+                    img.style.display = 'block';
+                    document.getElementById('cover-placeholder').style.display = 'none';
+                };
+                reader.readAsDataURL(file);
+            }
+        }
+
+        function toggleScheduledTimeInput(radio) {
+            const panel = document.getElementById('scheduled-time-panel');
+            if (radio.value === 'scheduled') {
+                panel.classList.add('expanded');
+                // Set default scheduled time to 2 hours + 5 minutes from now
+                const defaultDate = new Date(Date.now() + 125 * 60 * 1000);
+                const offset = defaultDate.getTimezoneOffset();
+                const localTime = new Date(defaultDate.getTime() - (offset * 60 * 1000));
+                document.getElementById('publish-scheduled-time').value = localTime.toISOString().substring(0, 16);
+            } else {
+                panel.classList.remove('expanded');
+            }
+        }
         
         async function handlePublish(event) {
             event.preventDefault();
@@ -1644,16 +2015,58 @@
                 return;
             }
             
-            const title = document.getElementById('publish-title').value.trim();
-            if (!title) {
-                alert("请填写视频的发布文案及话题！");
+            const description = document.getElementById('publish-title').value.trim();
+            if (!description) {
+                alert("请填写视频的发布描述及话题！");
                 return;
+            }
+
+            const title = document.getElementById('publish-work-title').value.trim() || description.substring(0, 20);
+            
+            // Gather advanced settings
+            const settings = {
+                title: title,
+                description: description,
+                collection: document.getElementById('publish-collection').value.trim(),
+                declaration: document.getElementById('publish-declaration').value,
+                location: document.getElementById('publish-location').value.trim(),
+                sync_publish: document.getElementById('publish-sync').checked,
+                visibility: document.querySelector('input[name="visibility"]:checked').value,
+                save_permission: document.querySelector('input[name="save-permission"]:checked').value,
+                publish_time_type: document.querySelector('input[name="publish-time-type"]:checked').value,
+                scheduled_time: document.getElementById('publish-scheduled-time').value
+            };
+
+            // Form validation for Scheduled Publish
+            if (settings.publish_time_type === 'scheduled') {
+                if (!settings.scheduled_time) {
+                    alert("请设定定时发布的具体时间！");
+                    return;
+                }
+                const schedDate = new Date(settings.scheduled_time);
+                const now = new Date();
+                const diffHours = (schedDate - now) / (1000 * 60 * 60);
+                if (diffHours < 2) {
+                    alert("按照抖音规则，定时时间必须至少比当前晚 2 个小时！");
+                    return;
+                }
+                if (diffHours > 14 * 24) {
+                    alert("按照抖音规则，定时发布时间无法超过 14 天！");
+                    return;
+                }
             }
             
             const formData = new FormData();
             formData.append('video', selectedFile);
             formData.append('title', title);
             formData.append('accounts', selectedIds.join(','));
+            formData.append('settings', JSON.stringify(settings));
+
+            // Attach cover image if exists
+            const coverInput = document.getElementById('cover-image-input');
+            if (coverInput && coverInput.files.length > 0) {
+                formData.append('cover_image', coverInput.files[0]);
+            }
             
             // Display loading / transition to logs
             const submitBtn = event.target.querySelector('button[type="submit"]');
@@ -1673,7 +2086,26 @@
                     // Reset publish Form
                     selectedFile = null;
                     document.getElementById('file-info').style.display = 'none';
+                    document.getElementById('publish-work-title').value = '';
                     document.getElementById('publish-title').value = '';
+                    document.getElementById('publish-collection').value = '';
+                    document.getElementById('publish-declaration').value = 'none';
+                    document.getElementById('publish-location').value = '';
+                    document.getElementById('publish-sync').checked = false;
+                    document.getElementById('vis-public').checked = true;
+                    document.getElementById('save-allow').checked = true;
+                    document.getElementById('time-immediate').checked = true;
+                    document.getElementById('publish-scheduled-time').value = '';
+                    document.getElementById('scheduled-time-panel').classList.remove('expanded');
+                    
+                    document.getElementById('cover-image-input').value = '';
+                    document.getElementById('cover-preview-img').style.display = 'none';
+                    document.getElementById('cover-preview-img').src = '';
+                    document.getElementById('cover-placeholder').style.display = 'block';
+                    
+                    document.getElementById('title-char-count').innerText = '0/30';
+                    document.getElementById('desc-char-count').innerText = '0/1000';
+                    
                     document.querySelector('.dropzone-icon').style.color = 'var(--text-muted)';
                     document.querySelectorAll('input[name="select-account"]').forEach(cb => cb.checked = false);
                     
@@ -1705,6 +2137,8 @@
         
         function renderTasksList() {
             const container = document.getElementById('tasks-container');
+            const currentScrollY = window.scrollY || document.documentElement.scrollTop;
+            
             if (tasks.length === 0) {
                 container.innerHTML = `
                     <div class="empty-state">
@@ -1809,6 +2243,15 @@
                     </div>
                 `;
             }).join('');
+            
+            window.scrollTo(0, currentScrollY);
+            
+            if (openTaskId) {
+                const term = document.getElementById(`terminal-${openTaskId}`);
+                if (term) {
+                    term.scrollTop = term.scrollHeight;
+                }
+            }
         }
         
         function toggleLogsDrawer(taskId) {

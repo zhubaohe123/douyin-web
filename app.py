@@ -90,6 +90,7 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
     """
     Executes the video publishing task sequentially for each account in the background.
     """
+    import json
     db.update_publish_task_status(task_id, "running")
     db.add_task_log(task_id, "🔔 批量分发控制系统已启动，正在准备逐个账号发布视频...")
     
@@ -101,6 +102,14 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
     task_data = db.get_publish_task(task_id)
     jobs_map = {job["account_id"]: job["id"] for job in task_data["jobs"]}
     
+    # Parse settings from database
+    settings_dict = {}
+    if task_data and task_data.get("settings"):
+        try:
+            settings_dict = json.loads(task_data["settings"])
+        except Exception as e:
+            logger.error(f"Failed to parse settings JSON: {e}")
+            
     for account_id in account_ids:
         job_id = jobs_map.get(account_id)
         if not job_id:
@@ -130,7 +139,8 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
             account_id=account_id,
             video_path=video_path,
             title=title,
-            task_id=task_id
+            task_id=task_id,
+            settings=settings_dict
         )
         
         if success:
@@ -148,13 +158,21 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
             db.add_task_log(task_id, f"⏳ 正在模拟人工账号切换与准备工作，等待 {delay} 秒后自动启动下一账号分发...")
             await asyncio.sleep(delay)
             
-    # Clean up local video file
+    # Clean up local video file and cover image file
     try:
         if os.path.exists(video_path):
             os.remove(video_path)
             db.add_task_log(task_id, "🧹 本地视频暂存文件已成功清除。")
     except Exception as e:
         logger.error(f"Error removing temporary video file: {e}")
+        
+    try:
+        cover_path = settings_dict.get("cover_image_path")
+        if cover_path and os.path.exists(cover_path):
+            os.remove(cover_path)
+            db.add_task_log(task_id, "🧹 本地自定义封面图片已成功清除。")
+    except Exception as e:
+        logger.error(f"Error removing temporary cover file: {e}")
         
     # Finalize task status
     final_status = "completed"
@@ -426,11 +444,14 @@ async def ai_optimize_text(request: AIOptimizeRequest):
 async def publish_video_bulk(
     video: UploadFile = File(...),
     title: str = Form(...),
-    accounts: str = Form(...)  # Comma-separated account IDs, e.g., "1,2,3"
+    accounts: str = Form(...),  # Comma-separated account IDs, e.g., "1,2,3"
+    cover_image: Optional[UploadFile] = File(None),
+    settings: str = Form("{}")
 ):
     """
     Accepts video upload, saves it, creates publish tasks, and triggers the background publish queue.
     """
+    import json
     try:
         account_ids = [int(aid.strip()) for aid in accounts.split(",") if aid.strip()]
     except ValueError:
@@ -442,6 +463,12 @@ async def publish_video_bulk(
     title = title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="视频标题/简介不能为空")
+        
+    # Parse settings JSON
+    try:
+        settings_dict = json.loads(settings)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"高级配置 JSON 格式错误: {str(e)}")
         
     # Save uploaded file
     original_filename = os.path.basename(video.filename or "upload.mp4")
@@ -476,8 +503,31 @@ async def publish_video_bulk(
     finally:
         await video.close()
         
+    # Save cover image if uploaded
+    if cover_image:
+        cover_ext = os.path.splitext(os.path.basename(cover_image.filename or "cover.jpg"))[1].lower() or ".jpg"
+        cover_filename = f"cover_{uuid.uuid4().hex}{cover_ext}"
+        cover_path = os.path.join(UPLOADS_DIR, cover_filename)
+        try:
+            with open(cover_path, "wb") as buffer:
+                while True:
+                    chunk = await cover_image.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    buffer.write(chunk)
+            settings_dict["cover_image_path"] = cover_path
+        except Exception as e:
+            if os.path.exists(cover_path):
+                os.remove(cover_path)
+            # Clean up uploaded video too
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            raise HTTPException(status_code=500, detail=f"保存封面图片失败: {str(e)}")
+        finally:
+            await cover_image.close()
+        
     # Create SQLite entries
-    task_id = db.create_publish_task(original_filename, title, len(account_ids))
+    task_id = db.create_publish_task(original_filename, title, len(account_ids), settings=json.dumps(settings_dict, ensure_ascii=False))
     for aid in account_ids:
         acc = db.get_account(aid)
         acc_name = acc["nickname"] if acc else f"未知账户(ID:{aid})"

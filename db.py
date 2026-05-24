@@ -45,6 +45,7 @@ def init_db():
         accounts_count INTEGER,
         status TEXT DEFAULT 'pending',
         logs TEXT DEFAULT '',
+        settings TEXT DEFAULT '{}',
         created_at TEXT,
         updated_at TEXT
     )
@@ -69,6 +70,12 @@ def init_db():
     # Try adding current_step column if it's an existing database without this column
     try:
         cursor.execute("ALTER TABLE publish_jobs ADD COLUMN current_step TEXT DEFAULT 'pending'")
+    except sqlite3.OperationalError:
+        pass  # Column already exists
+
+    # Try adding settings column if it's an existing database without this column
+    try:
+        cursor.execute("ALTER TABLE publish_tasks ADD COLUMN settings TEXT DEFAULT '{}'")
     except sqlite3.OperationalError:
         pass  # Column already exists
         
@@ -169,15 +176,16 @@ def update_account_proxy(account_id: int, proxy: Optional[Dict[str, Any]]):
 
 # --- PUBLISH TASK OPERATIONS ---
 
-def create_publish_task(video_name: str, title: str, accounts_count: int) -> int:
+def create_publish_task(video_name: str, title: str, accounts_count: int, settings: Optional[str] = None) -> int:
     conn = get_db_connection()
     cursor = conn.cursor()
     now = datetime.now().isoformat()
+    settings_val = settings if settings else '{}'
     try:
         cursor.execute("""
-        INSERT INTO publish_tasks (video_name, title, accounts_count, status, logs, created_at, updated_at)
-        VALUES (?, ?, ?, 'pending', '', ?, ?)
-        """, (video_name, title, accounts_count, now, now))
+        INSERT INTO publish_tasks (video_name, title, accounts_count, status, logs, settings, created_at, updated_at)
+        VALUES (?, ?, ?, 'pending', '', ?, ?, ?)
+        """, (video_name, title, accounts_count, settings_val, now, now))
         task_id = cursor.lastrowid
         conn.commit()
         return task_id
