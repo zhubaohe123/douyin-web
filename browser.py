@@ -7,12 +7,17 @@ import math
 import random
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
-from playwright.async_api import async_playwright, Browser, BrowserContext, Page
-import db
-
 # Setup logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("DouyinBrowserManager")
+
+try:
+    from patchright.async_api import async_playwright, Browser, BrowserContext, Page
+    logger.info("Using patchright driver for stealth headless browser execution")
+except ImportError:
+    from playwright.async_api import async_playwright, Browser, BrowserContext, Page
+    logger.warning("patchright module not found, falling back to standard playwright")
+import db
 
 # --- Stealth script path (puppeteer-extra-stealth full 180KB evasion bundle) ---
 BASE_DIR = Path(__file__).parent.resolve()
@@ -267,7 +272,10 @@ class DouyinBrowserManager:
             
             # Encode to base64
             base64_image = base64.b64encode(screenshot_bytes).decode("utf-8")
-            return f"data:image/png;base64,{base64_image}"
+            qr_data_url = f"data:image/png;base64,{base64_image}"
+            if session_id in self.active_sessions:
+                self.active_sessions[session_id]["qr_code"] = qr_data_url
+            return qr_data_url
             
         except Exception as e:
             logger.error(f"Error generating login QR code: {e}")
@@ -411,10 +419,56 @@ class DouyinBrowserManager:
                     continue
                     
             if expired:
-                await self.close_session(session_id)
-                return {"status": "expired", "message": "二维码已失效，请重新生成"}
-                
-            return {"status": "scanning"}
+                logger.info(f"QR code expired for session {session_id}. Attempting to refresh...")
+                refreshed = False
+                for selector in ['text=点击刷新', 'text=二维码已失效', 'div[class*="refresh"]', 'div[class*="expired"]']:
+                    try:
+                        el = page.locator(selector).first
+                        if await el.count() > 0 and await el.is_visible():
+                            await self._click_humanlike(page, el)
+                            await asyncio.sleep(2)
+                            refreshed = True
+                            break
+                    except Exception:
+                        continue
+                        
+                if refreshed:
+                    # Capture the new QR code
+                    qr_element = None
+                    for selector in [
+                        'div[data-e2e="qrcode-login-container"] img',
+                        'img[alt="二维码"]',
+                        'img[src*="data:image/png;base64"]',
+                        'img[src*="data:image/jpeg;base64"]',
+                        'div[class*="qrcode"] img',
+                        'canvas'
+                    ]:
+                        try:
+                            loc = page.locator(selector).first
+                            if await loc.is_visible():
+                                qr_element = loc
+                                break
+                        except Exception:
+                            continue
+                            
+                    if qr_element:
+                        screenshot_bytes = await qr_element.screenshot(timeout=5000)
+                    else:
+                        screenshot_bytes = await page.screenshot(
+                            clip={"x": 440, "y": 150, "width": 400, "height": 450}
+                        )
+                    base64_image = base64.b64encode(screenshot_bytes).decode("utf-8")
+                    new_qr_code = f"data:image/png;base64,{base64_image}"
+                    self.active_sessions[session_id]["qr_code"] = new_qr_code
+                    logger.info(f"QR code refreshed successfully for session {session_id}")
+                    return {"status": "scanning", "qr_code": new_qr_code, "refreshed": True}
+                else:
+                    await self.close_session(session_id)
+                    return {"status": "expired", "message": "二维码已失效，自动刷新失败"}
+                    
+            # Return current session qr_code if available (for UI refresh)
+            current_qr = self.active_sessions[session_id].get("qr_code")
+            return {"status": "scanning", "qr_code": current_qr}
             
         except Exception as e:
             logger.error(f"Error checking login status: {e}")
@@ -464,6 +518,37 @@ class DouyinBrowserManager:
                     await asyncio.sleep(1.5)
             except Exception as ex:
                 logger.debug(f"Dismiss modal error for text '{text}': {ex}")
+        await self._close_guide_overlay(page, task_id)
+
+    async def _close_guide_overlay(self, page: Page, task_id: Optional[int] = None):
+        """
+        Automatically dismisses newcomer/tutorial onboarding guide tooltips
+        which could intercept click events on publishing buttons.
+        """
+        guide_selectors = [
+            'div[role="alertdialog"]',
+            'div[class*="guide-"]',
+            'div[class*="popover-"] button',
+            'div[class*="tooltip"]',
+            'button:has-text("跳过")',
+            '.semi-portal button:has-text("确定")'
+        ]
+        for selector in guide_selectors:
+            try:
+                el = page.locator(selector).first
+                if await el.count() > 0 and await el.is_visible():
+                    logger.info(f"Dismissing onboarding guide overlay: '{selector}'")
+                    if task_id:
+                        db.add_task_log(task_id, f"⚙️ 检测到新手引导遮罩，自动关闭：【{selector}】")
+                    if await el.is_enabled():
+                        await self._click_humanlike(page, el)
+                    else:
+                        close_btn = el.locator('button, [class*="close"], [class*="skip"]').first
+                        if await close_btn.count() > 0:
+                            await self._click_humanlike(page, close_btn)
+                    await asyncio.sleep(1.0)
+            except Exception as ex:
+                logger.debug(f"Dismiss guide overlay error for selector '{selector}': {ex}")
 
     async def _detect_and_wait_for_captcha(self, page: Page, task_id: int, nickname: str, timeout_sec: int = 90) -> bool:
         """
@@ -591,7 +676,32 @@ class DouyinBrowserManager:
             };
         }""")
 
-    async def _wait_for_upload_complete(self, page: Page, task_id: int, account_id: int, nickname: str, video_path: str) -> bool:
+    async def _wait_for_upload_complete(self, page: Page, task_id: int, account_id: int, nickname: str, video_path: str, is_note: bool = False) -> bool:
+        if is_note:
+            timeout_sec = 180
+            poll_interval = 2
+            db.add_task_log(task_id, f"账号【{nickname}】: 检测为图文发布，正在等待图片解析上传...")
+            for _ in range(0, timeout_sec, poll_interval):
+                await asyncio.sleep(poll_interval)
+                current_url = page.url
+                if "login" in current_url or await page.locator("text=扫码登录").first.is_visible() or await page.locator("text=快捷登录").first.is_visible():
+                    db.add_task_log(task_id, f"账号【{nickname}】: ❌ 图文上传过程中检测到 Cookies 已过期或失效！")
+                    db.update_account_status(account_id, "expired")
+                    return False
+                    
+                await self._detect_and_wait_for_captcha(page, task_id, nickname)
+                
+                if "post/image" in page.url:
+                    db.add_task_log(task_id, f"账号【{nickname}】: 图文素材上传解析已完成，准备进行文本配置。")
+                    return True
+                
+                title_input = page.locator('input[placeholder*="作品标题"], input[placeholder*="填写作品标题"]').first
+                if await title_input.count() > 0 and await title_input.is_visible():
+                    db.add_task_log(task_id, f"账号【{nickname}】: 检测到作品标题输入框，图文素材已就绪。")
+                    return True
+            db.add_task_log(task_id, f"账号【{nickname}】: ❌ 图文素材上传超时，未能进入图文编辑页面。")
+            return False
+
         timeout_sec = self._get_upload_timeout_seconds(video_path)
         poll_interval = 2
         stable_ready_checks = 0
@@ -817,31 +927,50 @@ class DouyinBrowserManager:
                 
             db.add_task_log(task_id, f"账号【{nickname}】: 登录验证成功！正在准备文件上传...")
             
-            # Wait for file input element to load
-            file_input = page.locator('input[type="file"]').first
-            try:
-                await file_input.wait_for(state="attached", timeout=15000)
-            except Exception:
-                # Retry selector if it didn't attach
-                file_input = page.locator('input[type="file"]').first
-                await file_input.wait_for(state="attached", timeout=10000)
-                
+            if settings is None:
+                settings = {}
+            is_note = settings.get("publish_type") == "note"
+
             # Perform file upload
             if job_id:
                 db.update_publish_job_step(job_id, "uploading")
-            db.add_task_log(task_id, f"账号【{nickname}】: 正在传输视频文件：{os.path.basename(video_path)}")
-            await file_input.set_input_files(video_path)
-            db.add_task_log(task_id, f"账号【{nickname}】: 视频文件上传中，等待服务器响应...")
-            
-            # Wait until upload is truly complete. Large videos may show the editor before transfer finishes,
-            # so do not treat "publish button + editor visible" as success until it stays stable.
-            upload_success = await self._wait_for_upload_complete(page, task_id, account_id, nickname, video_path)
+
+            if is_note:
+                image_paths = [p.strip() for p in video_path.split(",") if p.strip()]
+                db.add_task_log(task_id, f"账号【{nickname}】: 正在切换为图文发布模式，传输 {len(image_paths)} 张图片...")
+                # Click the "发布图文" tab
+                tab_note = page.get_by_text("发布图文", exact=True).first
+                if await tab_note.count() > 0 and await tab_note.is_visible():
+                    await self._click_humanlike(page, tab_note)
+                    await asyncio.sleep(1.5)
+                # Upload files
+                file_input = page.locator("div[class^='container'] input[accept*='image']").first
+                if not await file_input.count():
+                    file_input = page.locator('input[type="file"][accept*="image"]').first
+                if not await file_input.count():
+                    file_input = page.locator('input[type="file"]').first
+                await file_input.set_input_files(image_paths)
+                db.add_task_log(task_id, f"账号【{nickname}】: 图文图片素材传输中...")
+                upload_success = await self._wait_for_upload_complete(page, task_id, account_id, nickname, video_path, is_note=True)
+            else:
+                # Wait for file input element to load
+                file_input = page.locator('input[type="file"]').first
+                try:
+                    await file_input.wait_for(state="attached", timeout=15000)
+                except Exception:
+                    file_input = page.locator('input[type="file"]').first
+                    await file_input.wait_for(state="attached", timeout=10000)
+                db.add_task_log(task_id, f"账号【{nickname}】: 正在传输视频文件：{os.path.basename(video_path)}")
+                await file_input.set_input_files(video_path)
+                db.add_task_log(task_id, f"账号【{nickname}】: 视频文件上传中，等待服务器响应...")
+                upload_success = await self._wait_for_upload_complete(page, task_id, account_id, nickname, video_path, is_note=False)
+
             if not upload_success:
-                return False, "视频文件上传未完成或上传失败，未进入发布核验流程"
-                
+                return False, "文件上传未完成或上传失败，未进入发布核验流程"
+
             if job_id:
                 db.update_publish_job_step(job_id, "editing")
-            db.add_task_log(task_id, f"账号【{nickname}】: 视频上传完毕！正在配置标题与话题...")
+            db.add_task_log(task_id, f"账号【{nickname}】: 上传完毕！正在配置标题与话题...")
             await self._dismiss_modals(page, task_id)
             
             if settings is None:
@@ -893,13 +1022,31 @@ class DouyinBrowserManager:
                 await page.keyboard.press("Control+A")
                 await page.keyboard.press("Backspace")
                 await asyncio.sleep(0.5)
-                await editor.type(post_desc, delay=50)
+                # Humanlike typing with hashtag suggestion selection
+                import re
+                parts = re.split(r'(#\w+)', post_desc)
+                for part in parts:
+                    if not part:
+                        continue
+                    if part.startswith('#'):
+                        tag_name = part[1:]
+                        await page.keyboard.type(f" #{tag_name}")
+                        await asyncio.sleep(1.0) # wait for suggestion box
+                        option = page.locator('div[role="listbox"] div[role="option"]').first
+                        if await option.count() > 0 and await option.is_visible():
+                            await self._click_humanlike(page, option)
+                        else:
+                            await page.keyboard.press("Space")
+                        await asyncio.sleep(0.5)
+                    else:
+                        await page.keyboard.type(part)
+                        await asyncio.sleep(0.2)
                 await asyncio.sleep(1)
-                db.add_task_log(task_id, f"账号【{nickname}】: 已设置作品描述内容。")
+                db.add_task_log(task_id, f"账号【{nickname}】: 已设置作品描述内容与话题标签。")
 
             # 2. 设置自定义封面
             cover_image_path = settings.get("cover_image_path")
-            if cover_image_path and os.path.exists(cover_image_path):
+            if not is_note and cover_image_path and os.path.exists(cover_image_path):
                 db.add_task_log(task_id, f"账号【{nickname}】: 检测到自定义封面图片，开始配置...")
                 cover_btn = None
                 for selector in ['text="选择封面"', 'text="设置封面"', 'text="修改封面"', 'div:has-text("选择封面")', 'div:has-text("设置封面")']:
@@ -1091,7 +1238,7 @@ class DouyinBrowserManager:
 
             # 6. 同时发布（西瓜/头条）
             sync = settings.get("sync_publish", False)
-            if sync:
+            if not is_note and sync:
                 db.add_task_log(task_id, f"账号【{nickname}】: 正在开启【同时发布到】开关...")
                 sync_label = page.locator('text="同时发布到"').first
                 if not await sync_label.count():
@@ -1146,7 +1293,7 @@ class DouyinBrowserManager:
             # 8. 保存权限 (允许 / 不允许 下载)
             save_perm = settings.get("save_permission", "allow")
             save_text = "允许" if save_perm == "allow" else "不允许"
-            if save_perm != "allow":
+            if not is_note and save_perm != "allow":
                 db.add_task_log(task_id, f"账号【{nickname}】: 正在设置作品保存下载权限为【{save_text}】...")
                 save_section = page.locator('div:has-text("保存权限")').first
                 save_btn = None

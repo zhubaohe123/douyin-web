@@ -553,6 +553,11 @@
             100% { transform: rotate(360deg); }
         }
 
+        .type-tab-btn:hover {
+            color: #fff !important;
+            background: rgba(255, 255, 255, 0.05) !important;
+        }
+
         /* Bulk Video Publisher CSS */
         .publish-form {
             display: grid;
@@ -1261,8 +1266,14 @@
                 
                 <form id="publish-form" class="publish-form" onsubmit="handlePublish(event)">
                     <div class="publish-main">
+                        <!-- 发布类型选择 (视频/图文) -->
+                        <div class="publish-type-tabs" style="display: flex; gap: 0.5rem; margin-bottom: 1.5rem; background: rgba(255,255,255,0.02); padding: 4px; border-radius: 8px; border: 1px solid var(--border-color); width: fit-content;">
+                            <button type="button" class="type-tab-btn active" id="publish-type-video" onclick="switchPublishType('video')" style="background: var(--primary); border: none; color: #fff; font-size: 0.85rem; font-weight: 600; padding: 0.5rem 1.5rem; cursor: pointer; border-radius: 6px; transition: all 0.2s;">🎥 视频模式</button>
+                            <button type="button" class="type-tab-btn" id="publish-type-note" onclick="switchPublishType('note')" style="background: none; border: none; color: var(--text-muted); font-size: 0.85rem; font-weight: 600; padding: 0.5rem 1.5rem; cursor: pointer; border-radius: 6px; transition: all 0.2s;">🖼️ 图文模式</button>
+                        </div>
+
                         <!-- Video Upload Card -->
-                        <div class="input-group">
+                        <div class="input-group" id="video-upload-card">
                             <span class="input-label">🎥 上传视频文件 (MP4 格式)</span>
                             <div class="dropzone" id="dropzone" onclick="document.getElementById('video-input').click()">
                                 <svg class="dropzone-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
@@ -1280,6 +1291,28 @@
                                 <button type="button" class="btn" id="btn-video-ai-analyze" onclick="analyzeVideoWithAI()" style="flex: 1; height: 38px; display: none; align-items: center; justify-content: center; gap: 0.5rem; background: linear-gradient(135deg, var(--secondary), #00b8ff); border: none; box-shadow: 0 0 10px rgba(0, 243, 255, 0.2); font-size: 0.85rem; font-weight: 600;">
                                     🔍 AI 视频智能识别并自动填写标题和简介
                                 </button>
+                            </div>
+                        </div>
+
+                        <!-- Images Upload Card -->
+                        <div class="input-group" id="images-upload-card" style="display: none;">
+                            <span class="input-label">🖼️ 上传图片文件 (支持多张图片)</span>
+                            <div class="dropzone" id="images-dropzone" onclick="document.getElementById('images-input').click()">
+                                <svg class="dropzone-icon" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline></svg>
+                                <div>
+                                    <p style="font-weight: 600; margin-bottom: 0.25rem;">点击或将图片拖拽至此处 (支持多选)</p>
+                                    <p style="font-size: 0.8rem; color: var(--text-muted)">推荐 JPG/PNG 格式，最少 1 张，最多 18 张</p>
+                                </div>
+                                <div class="dropzone-file-info" id="images-file-info" style="display: none;">
+                                    <span style="font-size: 1rem">⚡ 已选择:</span>
+                                    <span id="selected-images-count" style="font-size: 0.9rem; color: #fff;"></span>
+                                </div>
+                            </div>
+                            <input type="file" id="images-input" accept="image/*" multiple style="display: none" onchange="handleImagesSelect(this)">
+                            
+                            <!-- Image Preview Grid -->
+                            <div id="images-preview-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 0.5rem; margin-top: 1rem;">
+                                <!-- Loaded dynamically with preview thumbnails -->
                             </div>
                         </div>
                         
@@ -1335,7 +1368,7 @@
                             </div>
 
                             <!-- Row 1: Cover Settings (Full Width Grid) -->
-                            <div class="settings-row" style="grid-template-columns: 1fr;">
+                            <div class="settings-row" id="cover-settings-row" style="grid-template-columns: 1fr;">
                                 <div class="setting-item" style="grid-column: 1 / -1;">
                                     <span class="setting-label">🖼️ 设置作品封面 (支持本地上传或 AI 推荐关键帧)</span>
                                     
@@ -1419,7 +1452,7 @@
                                     <span class="setting-label">📍 地理位置定位</span>
                                     <input type="text" id="publish-location" class="input-field" placeholder="输入并检索地理位置名称" style="height: 38px;">
                                 </div>
-                                <div class="setting-item">
+                                <div class="setting-item" id="sync-settings-item">
                                     <span class="setting-label">📲 同步发布至其他平台</span>
                                     <div class="toggle-switch-wrapper">
                                         <span style="font-size: 0.8rem; color: var(--text-main);">同时发布到西瓜视频与今日头条</span>
@@ -1448,7 +1481,7 @@
 
                             <!-- Row 4: Save Permission & Publish Time -->
                             <div class="settings-row">
-                                <div class="setting-item">
+                                <div class="setting-item" id="download-settings-item">
                                     <span class="setting-label">📥 允许他人保存与下载视频</span>
                                     <div class="segmented-control">
                                         <input type="radio" id="save-allow" name="save-permission" value="allow" checked>
@@ -1707,6 +1740,8 @@
         let tasks = [];
         let pollingInterval = null;
         let selectedFile = null;
+        let currentPublishType = 'video';
+        let selectedImageFiles = [];
         let qrSessionId = null;
         let qrPollingTimer = null;
         let openTaskId = null;
@@ -2085,6 +2120,14 @@
                     
                     const statusText = document.getElementById('qr-status');
                     
+                    if (data.status === 'scanning' && data.qr_code) {
+                        const qrImg = document.getElementById('qr-img');
+                        if (qrImg && qrImg.src !== data.qr_code) {
+                            qrImg.src = data.qr_code;
+                            console.log("登录二维码已在后台刷新，前端已实时更新显示。");
+                        }
+                    }
+                    
                     if (data.status === 'success') {
                         statusText.innerText = `✅ 登录成功！欢迎，${data.nickname}`;
                         statusText.style.color = 'var(--success)';
@@ -2166,34 +2209,188 @@
         // File Selection Drag & Drop
         function setupDragAndDrop() {
             const dropzone = document.getElementById('dropzone');
+            const imagesDropzone = document.getElementById('images-dropzone');
             
-            ['dragenter', 'dragover'].forEach(eventName => {
-                dropzone.addEventListener(eventName, (e) => {
-                    e.preventDefault();
-                    dropzone.style.borderColor = 'var(--secondary)';
-                    dropzone.style.background = 'rgba(0, 243, 255, 0.02)';
-                }, false);
-            });
+            if (dropzone) {
+                ['dragenter', 'dragover'].forEach(eventName => {
+                    dropzone.addEventListener(eventName, (e) => {
+                        e.preventDefault();
+                        dropzone.style.borderColor = 'var(--secondary)';
+                        dropzone.style.background = 'rgba(0, 243, 255, 0.02)';
+                    }, false);
+                });
+                
+                ['dragleave', 'drop'].forEach(eventName => {
+                    dropzone.addEventListener(eventName, (e) => {
+                        e.preventDefault();
+                        dropzone.style.borderColor = 'var(--border-color)';
+                        dropzone.style.background = 'transparent';
+                    }, false);
+                });
+                
+                dropzone.addEventListener('drop', (e) => {
+                    const dt = e.dataTransfer;
+                    const files = dt.files;
+                    if (files.length > 0 && files[0].type === 'video/mp4') {
+                        selectedFile = files[0];
+                        updateFileDisplay();
+                        resetCoverSelections();
+                    } else {
+                        alert("仅支持拖拽 MP4 格式的视频文件！");
+                    }
+                });
+            }
+
+            if (imagesDropzone) {
+                ['dragenter', 'dragover'].forEach(eventName => {
+                    imagesDropzone.addEventListener(eventName, (e) => {
+                        e.preventDefault();
+                        imagesDropzone.style.borderColor = 'var(--secondary)';
+                        imagesDropzone.style.background = 'rgba(0, 243, 255, 0.02)';
+                    }, false);
+                });
+                
+                ['dragleave', 'drop'].forEach(eventName => {
+                    imagesDropzone.addEventListener(eventName, (e) => {
+                        e.preventDefault();
+                        imagesDropzone.style.borderColor = 'var(--border-color)';
+                        imagesDropzone.style.background = 'transparent';
+                    }, false);
+                });
+                
+                imagesDropzone.addEventListener('drop', (e) => {
+                    const dt = e.dataTransfer;
+                    const files = Array.from(dt.files).filter(f => f.type.startsWith('image/'));
+                    if (files.length > 0) {
+                        selectedImageFiles = files;
+                        updateImagesDisplay();
+                    } else {
+                        alert("请拖拽有效的图片文件！");
+                    }
+                });
+            }
+        }
+
+        function handleImagesSelect(input) {
+            if (input.files.length > 0) {
+                selectedImageFiles = Array.from(input.files);
+                updateImagesDisplay();
+            }
+        }
+        
+        function updateImagesDisplay() {
+            const fileInfo = document.getElementById('images-file-info');
+            const countText = document.getElementById('selected-images-count');
+            const grid = document.getElementById('images-preview-grid');
             
-            ['dragleave', 'drop'].forEach(eventName => {
-                dropzone.addEventListener(eventName, (e) => {
-                    e.preventDefault();
-                    dropzone.style.borderColor = 'var(--border-color)';
-                    dropzone.style.background = 'transparent';
-                }, false);
-            });
+            if (selectedImageFiles.length > 0) {
+                fileInfo.style.display = 'flex';
+                countText.innerText = `已装载 ${selectedImageFiles.length} 张图片`;
+                document.querySelector('#images-dropzone .dropzone-icon').style.color = 'var(--success)';
+                
+                grid.innerHTML = '';
+                selectedImageFiles.forEach((file, index) => {
+                    const reader = new FileReader();
+                    const item = document.createElement('div');
+                    item.style.position = 'relative';
+                    item.style.aspectRatio = '1';
+                    item.style.borderRadius = '8px';
+                    item.style.overflow = 'hidden';
+                    item.style.border = '1px solid var(--border-color)';
+                    
+                    const img = document.createElement('img');
+                    img.style.width = '100%';
+                    img.style.height = '100%';
+                    img.style.objectFit = 'cover';
+                    
+                    const removeBtn = document.createElement('button');
+                    removeBtn.type = 'button';
+                    removeBtn.innerHTML = '&times;';
+                    removeBtn.style.position = 'absolute';
+                    removeBtn.style.top = '4px';
+                    removeBtn.style.right = '4px';
+                    removeBtn.style.background = 'rgba(0,0,0,0.6)';
+                    removeBtn.style.color = '#fff';
+                    removeBtn.style.border = 'none';
+                    removeBtn.style.borderRadius = '50%';
+                    removeBtn.style.width = '20px';
+                    removeBtn.style.height = '20px';
+                    removeBtn.style.cursor = 'pointer';
+                    removeBtn.style.fontSize = '14px';
+                    removeBtn.style.lineHeight = '1';
+                    removeBtn.style.display = 'flex';
+                    removeBtn.style.alignItems = 'center';
+                    removeBtn.style.justifyContent = 'center';
+                    
+                    removeBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        selectedImageFiles.splice(index, 1);
+                        updateImagesDisplay();
+                    };
+                    
+                    reader.onload = (e) => {
+                        img.src = e.target.result;
+                    };
+                    reader.readAsDataURL(file);
+                    
+                    item.appendChild(img);
+                    item.appendChild(removeBtn);
+                    grid.appendChild(item);
+                });
+            } else {
+                fileInfo.style.display = 'none';
+                grid.innerHTML = '';
+                document.querySelector('#images-dropzone .dropzone-icon').style.color = 'var(--text-muted)';
+            }
+        }
+
+        function switchPublishType(type) {
+            currentPublishType = type;
             
-            dropzone.addEventListener('drop', (e) => {
-                const dt = e.dataTransfer;
-                const files = dt.files;
-                if (files.length > 0 && files[0].type === 'video/mp4') {
-                    selectedFile = files[0];
-                    updateFileDisplay();
-                    resetCoverSelections();
-                } else {
-                    alert("仅支持拖拽 MP4 格式的视频文件！");
+            const btnVideo = document.getElementById('publish-type-video');
+            const btnNote = document.getElementById('publish-type-note');
+            
+            if (type === 'video') {
+                btnVideo.classList.add('active');
+                btnVideo.style.background = 'var(--primary)';
+                btnVideo.style.color = '#fff';
+                
+                btnNote.classList.remove('active');
+                btnNote.style.background = 'none';
+                btnNote.style.color = 'var(--text-muted)';
+                
+                document.getElementById('video-upload-card').style.display = 'block';
+                document.getElementById('images-upload-card').style.display = 'none';
+                
+                if (selectedFile) {
+                    document.getElementById('btn-video-ai-analyze').style.display = 'flex';
                 }
-            });
+                
+                document.getElementById('cover-settings-row').style.display = 'grid';
+                document.getElementById('sync-settings-item').style.display = 'block';
+                document.getElementById('download-settings-item').style.display = 'block';
+                
+                document.querySelector('#publish-form button[type="submit"]').innerText = '🚀 立即一键矩阵发布';
+            } else {
+                btnNote.classList.add('active');
+                btnNote.style.background = 'var(--primary)';
+                btnNote.style.color = '#fff';
+                
+                btnVideo.classList.remove('active');
+                btnVideo.style.background = 'none';
+                btnVideo.style.color = 'var(--text-muted)';
+                
+                document.getElementById('video-upload-card').style.display = 'none';
+                document.getElementById('images-upload-card').style.display = 'block';
+                
+                document.getElementById('btn-video-ai-analyze').style.display = 'none';
+                
+                document.getElementById('cover-settings-row').style.display = 'none';
+                document.getElementById('sync-settings-item').style.display = 'none';
+                document.getElementById('download-settings-item').style.display = 'none';
+                
+                document.querySelector('#publish-form button[type="submit"]').innerText = '🚀 一键发布图文';
+            }
         }
         
         function handleFileSelect(input) {
@@ -2526,9 +2723,16 @@
         async function handlePublish(event) {
             event.preventDefault();
             
-            if (!selectedFile) {
-                alert("您必须先拖拽或上传一个视频文件！");
-                return;
+            if (currentPublishType === 'video') {
+                if (!selectedFile) {
+                    alert("您必须先拖拽或上传一个视频文件！");
+                    return;
+                }
+            } else {
+                if (selectedImageFiles.length === 0) {
+                    alert("请至少上传一张图片以发布图文内容！");
+                    return;
+                }
             }
             
             // Get selected account ids
@@ -2536,13 +2740,13 @@
             const selectedIds = Array.from(checkedBoxes).map(cb => cb.value);
             
             if (selectedIds.length === 0) {
-                alert("请在右侧选择至少一个发布视频的抖音账号！");
+                alert("请在右侧选择至少一个发布作品的抖音账号！");
                 return;
             }
             
             const description = document.getElementById('publish-title').value.trim();
             if (!description) {
-                alert("请填写视频的发布描述及话题！");
+                alert("请填写发布描述及话题！");
                 return;
             }
 
@@ -2550,14 +2754,15 @@
             
             // Gather advanced settings
             const settings = {
+                publish_type: currentPublishType,
                 title: title,
                 description: description,
                 collection: document.getElementById('publish-collection').value.trim(),
                 declaration: document.getElementById('publish-declaration').value,
                 location: document.getElementById('publish-location').value.trim(),
-                sync_publish: document.getElementById('publish-sync').checked,
+                sync_publish: currentPublishType === 'video' ? document.getElementById('publish-sync').checked : false,
                 visibility: document.querySelector('input[name="visibility"]:checked').value,
-                save_permission: document.querySelector('input[name="save-permission"]:checked').value,
+                save_permission: currentPublishType === 'video' ? document.querySelector('input[name="save-permission"]:checked').value : 'allow',
                 publish_time_type: document.querySelector('input[name="publish-time-type"]:checked').value,
                 scheduled_time: document.getElementById('publish-scheduled-time').value,
                 publish_mode: document.querySelector('input[name="publish-mode"]:checked').value,
@@ -2585,21 +2790,27 @@
             }
             
             const formData = new FormData();
-            formData.append('video', selectedFile);
             formData.append('title', title);
             formData.append('accounts', selectedIds.join(','));
             formData.append('settings', JSON.stringify(settings));
 
-            // Attach cover image if exists
-            if (selectedKeyframeBase64) {
-                try {
-                    const blob = dataURItoBlob(selectedKeyframeBase64);
-                    formData.append('cover_image', blob, 'cover_selected_frame.jpg');
-                } catch (e) {
-                    console.error("转换 AI 封面失败:", e);
+            if (currentPublishType === 'video') {
+                formData.append('video', selectedFile);
+                // Attach cover image if exists
+                if (selectedKeyframeBase64) {
+                    try {
+                        const blob = dataURItoBlob(selectedKeyframeBase64);
+                        formData.append('cover_image', blob, 'cover_selected_frame.jpg');
+                    } catch (e) {
+                        console.error("转换 AI 封面失败:", e);
+                    }
+                } else if (selectedCoverFile) {
+                    formData.append('cover_image', selectedCoverFile);
                 }
-            } else if (selectedCoverFile) {
-                formData.append('cover_image', selectedCoverFile);
+            } else {
+                selectedImageFiles.forEach((file) => {
+                    formData.append('images', file);
+                });
             }
             
             // Display loading / transition to logs
@@ -2616,12 +2827,25 @@
                 
                 const data = await response.json();
                 if (data.success) {
-                    alert("🎉 批量发布任务挂载成功！视频分发已在后台默默排队执行。");
+                    alert(`🎉 批量发布任务挂载成功！${currentPublishType === 'video' ? '视频分发' : '图文分发'}已在后台默默排队执行。`);
                     // Reset publish Form
                     selectedFile = null;
+                    selectedImageFiles = [];
                     
                     const fileInfo = document.getElementById('file-info');
                     if (fileInfo) fileInfo.style.display = 'none';
+                    
+                    const imagesFileInfo = document.getElementById('images-file-info');
+                    if (imagesFileInfo) imagesFileInfo.style.display = 'none';
+                    
+                    const imagesPreviewGrid = document.getElementById('images-preview-grid');
+                    if (imagesPreviewGrid) imagesPreviewGrid.innerHTML = '';
+                    
+                    const imagesInput = document.getElementById('images-input');
+                    if (imagesInput) imagesInput.value = '';
+                    
+                    const videoInput = document.getElementById('video-input');
+                    if (videoInput) videoInput.value = '';
                     
                     const btnAnalyze = document.getElementById('btn-video-ai-analyze');
                     if (btnAnalyze) btnAnalyze.style.display = 'none';

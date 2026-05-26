@@ -240,13 +240,20 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
                 db.add_task_log(task_id, f"⏳ 正在模拟人工账号切换与准备工作，等待 {delay} 秒后自动启动下一账号分发...")
                 await asyncio.sleep(delay)
             
-    # Clean up local video file and cover image file
+    # Clean up local video file or images and cover image file
     try:
-        if os.path.exists(video_path):
-            os.remove(video_path)
-            db.add_task_log(task_id, "🧹 本地视频暂存文件已成功清除。")
+        if settings_dict.get("publish_type") == "note":
+            image_paths = [p.strip() for p in video_path.split(",") if p.strip()]
+            for img_p in image_paths:
+                if os.path.exists(img_p):
+                    os.remove(img_p)
+            db.add_task_log(task_id, "🧹 本地图文暂存图片已成功清除。")
+        else:
+            if os.path.exists(video_path):
+                os.remove(video_path)
+                db.add_task_log(task_id, "🧹 本地视频暂存文件已成功清除。")
     except Exception as e:
-        logger.error(f"Error removing temporary video file: {e}")
+        logger.error(f"Error removing temporary files: {e}")
         
     try:
         cover_path = settings_dict.get("cover_image_path")
@@ -594,14 +601,15 @@ async def ai_optimize_text(request: AIOptimizeRequest):
 
 @app.post("/api/publish")
 async def publish_video_bulk(
-    video: UploadFile = File(...),
+    video: Optional[UploadFile] = File(None),
+    images: Optional[List[UploadFile]] = File(None),
     title: str = Form(...),
     accounts: str = Form(...),  # Comma-separated account IDs, e.g., "1,2,3"
     cover_image: Optional[UploadFile] = File(None),
     settings: str = Form("{}")
 ):
     """
-    Accepts video upload, saves it, creates publish tasks, and triggers the background publish queue.
+    Accepts video or image uploads, saves them, creates publish tasks, and triggers the background publish queue.
     """
     import json
     try:
@@ -610,11 +618,11 @@ async def publish_video_bulk(
         raise HTTPException(status_code=400, detail="非法的账号 ID 格式列表")
         
     if not account_ids:
-        raise HTTPException(status_code=400, detail="至少需要选择一个账号发布视频")
+        raise HTTPException(status_code=400, detail="至少需要选择一个账号发布")
         
     title = title.strip()
     if not title:
-        raise HTTPException(status_code=400, detail="视频标题/简介不能为空")
+        raise HTTPException(status_code=400, detail="标题/简介不能为空")
         
     # Parse settings JSON
     try:
@@ -622,38 +630,78 @@ async def publish_video_bulk(
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"高级配置 JSON 格式错误: {str(e)}")
         
-    # Save uploaded file
-    original_filename = os.path.basename(video.filename or "upload.mp4")
-    file_ext = os.path.splitext(original_filename)[1].lower() or ".mp4"
-    if file_ext not in ALLOWED_VIDEO_EXTENSIONS:
-        raise HTTPException(status_code=400, detail="仅支持 MP4 视频文件")
-    if video.content_type and video.content_type not in ALLOWED_VIDEO_CONTENT_TYPES:
-        raise HTTPException(status_code=400, detail="上传文件类型必须为 MP4 视频")
-
-    temp_filename = f"{uuid.uuid4().hex}{file_ext}"
-    temp_path = os.path.join(UPLOADS_DIR, temp_filename)
+    publish_type = settings_dict.get("publish_type", "video")
+    temp_path = ""
+    original_filename = ""
     
-    try:
-        uploaded_bytes = 0
-        with open(temp_path, "wb") as buffer:
-            while True:
-                chunk = await video.read(1024 * 1024)
-                if not chunk:
-                    break
-                uploaded_bytes += len(chunk)
-                if uploaded_bytes > MAX_UPLOAD_BYTES:
-                    raise HTTPException(status_code=413, detail="视频文件超出最大上传限制")
-                buffer.write(chunk)
-    except HTTPException:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        raise
-    except Exception as e:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-        raise HTTPException(status_code=500, detail=f"保存上传视频失败: {str(e)}")
-    finally:
-        await video.close()
+    if publish_type == "note":
+        if not images:
+            raise HTTPException(status_code=400, detail="图文发布模式下，必须上传至少一张图片")
+            
+        saved_image_paths = []
+        try:
+            for idx, img in enumerate(images):
+                img_ext = os.path.splitext(os.path.basename(img.filename or f"img_{idx}.jpg"))[1].lower() or ".jpg"
+                if img_ext not in [".jpg", ".jpeg", ".png", ".webp", ".bmp"]:
+                    raise HTTPException(status_code=400, detail=f"不支持的图片格式: {img_ext}")
+                    
+                img_filename = f"note_{uuid.uuid4().hex}_{idx}{img_ext}"
+                img_path = os.path.join(UPLOADS_DIR, img_filename)
+                
+                with open(img_path, "wb") as buffer:
+                    while True:
+                        chunk = await img.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        buffer.write(chunk)
+                saved_image_paths.append(img_path)
+                await img.close()
+                
+            original_filename = f"图文: {os.path.basename(images[0].filename or 'images')}"
+            temp_path = ",".join(saved_image_paths)
+            
+        except Exception as e:
+            for path in saved_image_paths:
+                if os.path.exists(path):
+                    os.remove(path)
+            raise HTTPException(status_code=500, detail=f"保存上传图片失败: {str(e)}")
+            
+    else:
+        # Video mode
+        if not video:
+            raise HTTPException(status_code=400, detail="视频发布模式下，必须上传视频文件")
+            
+        original_filename = os.path.basename(video.filename or "upload.mp4")
+        file_ext = os.path.splitext(original_filename)[1].lower() or ".mp4"
+        if file_ext not in ALLOWED_VIDEO_EXTENSIONS:
+            raise HTTPException(status_code=400, detail="仅支持 MP4 视频文件")
+        if video.content_type and video.content_type not in ALLOWED_VIDEO_CONTENT_TYPES:
+            raise HTTPException(status_code=400, detail="上传文件类型必须为 MP4 视频")
+
+        temp_filename = f"{uuid.uuid4().hex}{file_ext}"
+        temp_path = os.path.join(UPLOADS_DIR, temp_filename)
+        
+        try:
+            uploaded_bytes = 0
+            with open(temp_path, "wb") as buffer:
+                while True:
+                    chunk = await video.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    uploaded_bytes += len(chunk)
+                    if uploaded_bytes > MAX_UPLOAD_BYTES:
+                        raise HTTPException(status_code=413, detail="视频文件超出最大上传限制")
+                    buffer.write(chunk)
+        except HTTPException:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            raise
+        except Exception as e:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            raise HTTPException(status_code=500, detail=f"保存上传视频失败: {str(e)}")
+        finally:
+            await video.close()
         
     # Save cover image if uploaded
     if cover_image:
