@@ -128,7 +128,13 @@ async def run_text_optimize(text: str) -> str:
             
         try:
             from google import genai
-            client = genai.Client(api_key=api_key)
+            from google.genai import types
+            
+            client_args = {"api_key": api_key}
+            if base_url:
+                client_args["http_options"] = types.HttpOptions(base_url=base_url)
+                
+            client = genai.Client(**client_args)
             actual_model = model_name if model_name else "gemini-2.5-flash"
             
             response = await asyncio.to_thread(
@@ -201,7 +207,11 @@ async def run_video_analysis(video_path: str) -> Dict[str, Any]:
                 from google import genai
                 from google.genai import types
                 
-                client = genai.Client(api_key=api_key)
+                client_args = {"api_key": api_key}
+                if base_url:
+                    client_args["http_options"] = types.HttpOptions(base_url=base_url)
+                    
+                client = genai.Client(**client_args)
                 actual_model = model_name if model_name else "gemini-2.5-flash"
                 
                 # Prepare contents with image Parts and Prompt text Part

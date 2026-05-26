@@ -10,6 +10,27 @@ from typing import List, Optional
 if sys.platform.startswith('win'):
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
+# Automatically load and normalize Windows registry proxies into environment variables.
+# This prevents "EOF occurred in violation of protocol" SSL errors on Windows by ensuring
+# local/loopback proxies use 'http://' instead of 'https://' scheme.
+try:
+    import urllib.request
+    proxies = urllib.request.getproxies()
+    for scheme in ['http', 'https']:
+        val = proxies.get(scheme)
+        if val:
+            if val.startswith('https://'):
+                host = val.replace('https://', '', 1).split(':')[0]
+                if host in ['127.0.0.1', 'localhost'] or host.startswith('192.168.') or host.startswith('10.'):
+                    val = val.replace('https://', 'http://', 1)
+            
+            env_key = f"{scheme.upper()}_PROXY"
+            if env_key not in os.environ and env_key.lower() not in os.environ:
+                os.environ[env_key] = val
+                print(f"INFO: Loaded system proxy: {env_key}={val}")
+except Exception as proxy_err:
+    print(f"Error loading system proxies: {proxy_err}")
+
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -88,11 +109,10 @@ class AIOptimizeRequest(BaseModel):
 
 async def run_publish_queue(task_id: int, video_path: str, title: str, account_ids: List[int]):
     """
-    Executes the video publishing task sequentially for each account in the background.
+    Executes the video publishing task (either sequentially or in parallel) in the background.
     """
     import json
     db.update_publish_task_status(task_id, "running")
-    db.add_task_log(task_id, "🔔 批量分发控制系统已启动，正在准备逐个账号发布视频...")
     
     # Track completion status
     success_count = 0
@@ -109,54 +129,116 @@ async def run_publish_queue(task_id: int, video_path: str, title: str, account_i
             settings_dict = json.loads(task_data["settings"])
         except Exception as e:
             logger.error(f"Failed to parse settings JSON: {e}")
-            
-    for account_id in account_ids:
-        job_id = jobs_map.get(account_id)
-        if not job_id:
-            continue
-            
-        account = db.get_account(account_id)
-        if not account:
-            db.update_publish_job_step(job_id, "init", "failed", "账号已被从系统删除")
-            db.add_task_log(task_id, f"❌ 账号 ID {account_id} 在数据库中未找到，跳过发布。")
-            fail_count += 1
-            continue
-            
-        nickname = account["nickname"]
+
+    publish_mode = settings_dict.get("publish_mode", "sequential")
+    publish_concurrency = settings_dict.get("publish_concurrency", 3)
+    
+    db.add_task_log(task_id, f"🔔 批量分发控制系统已启动！当前模式: {'【并行发布】' if publish_mode == 'parallel' else '【串行排队】'}")
+
+    if publish_mode == "parallel":
+        db.add_task_log(task_id, f"⚡ 启动并行分发模式，最大并发数限额: {publish_concurrency} 个浏览器。")
+        sem = asyncio.Semaphore(publish_concurrency)
         
-        # Short-circuit checking: if account's cookie status is not active, fail immediately and skip browser startup
-        if account.get("status") != "active":
-            db.update_publish_job_step(job_id, "init", "failed", "登录 Cookies 已过期或失效")
-            db.add_task_log(task_id, f"❌ 账号【{nickname}】: 检测到数据库中 Cookies 已标记为失效，自动跳过发布！")
-            fail_count += 1
-            continue
+        async def publish_worker(account_id, job_id, worker_index):
+            nonlocal success_count, fail_count
             
-        db.update_publish_job_step(job_id, "init", "running")
-        db.add_task_log(task_id, f"🎬 【账号: {nickname}】发布任务已挂起，正在启动隔离浏览器...")
-        
-        # Trigger Playwright publish execution
-        success, error_msg = await browser_manager.publish_video(
-            account_id=account_id,
-            video_path=video_path,
-            title=title,
-            task_id=task_id,
-            settings=settings_dict
-        )
-        
-        if success:
-            db.update_publish_job_step(job_id, "completed", "completed")
-            success_count += 1
-        else:
-            db.update_publish_job(job_id, "failed", error_msg)
-            fail_count += 1
+            account = db.get_account(account_id)
+            if not account:
+                db.update_publish_job_step(job_id, "init", "failed", "账号已被从系统删除")
+                db.add_task_log(task_id, f"❌ 账号 ID {account_id} 在数据库中未找到，跳过发布。")
+                fail_count += 1
+                return
+                
+            nickname = account["nickname"]
             
-        # Dynamic gap delay between posts to prevent anti-bot alarms (Gaussian random distribution)
-        if account_id != account_ids[-1]:
-            import random
-            delay = int(random.gauss(120, 20))
-            delay = max(45, delay)  # Ensure a safe hard floor of 45 seconds
-            db.add_task_log(task_id, f"⏳ 正在模拟人工账号切换与准备工作，等待 {delay} 秒后自动启动下一账号分发...")
-            await asyncio.sleep(delay)
+            # Stagger starting browsers slightly to prevent massive CPU/memory spikes and sqlite contention
+            stagger_delay = worker_index * 6
+            if stagger_delay > 0:
+                db.add_task_log(task_id, f"⏳ 【账号: {nickname}】等待 {stagger_delay} 秒错峰启动浏览器...")
+                await asyncio.sleep(stagger_delay)
+                
+            async with sem:
+                if account.get("status") != "active":
+                    db.update_publish_job_step(job_id, "init", "failed", "登录 Cookies 已过期或失效")
+                    db.add_task_log(task_id, f"❌ 账号【{nickname}】: 检测到数据库中 Cookies 已标记为失效，自动跳过发布！")
+                    fail_count += 1
+                    return
+                    
+                db.update_publish_job_step(job_id, "init", "running")
+                db.add_task_log(task_id, f"🎬 【账号: {nickname}】正在启动隔离浏览器...")
+                
+                success, error_msg = await browser_manager.publish_video(
+                    account_id=account_id,
+                    video_path=video_path,
+                    title=title,
+                    task_id=task_id,
+                    settings=settings_dict
+                )
+                
+                if success:
+                    db.update_publish_job_step(job_id, "completed", "completed")
+                    success_count += 1
+                else:
+                    db.update_publish_job(job_id, "failed", error_msg)
+                    fail_count += 1
+
+        tasks = []
+        for i, account_id in enumerate(account_ids):
+            job_id = jobs_map.get(account_id)
+            if not job_id:
+                continue
+            tasks.append(asyncio.create_task(publish_worker(account_id, job_id, i)))
+            
+        await asyncio.gather(*tasks)
+
+    else:
+        # Sequential mode (original logic)
+        for account_id in account_ids:
+            job_id = jobs_map.get(account_id)
+            if not job_id:
+                continue
+                
+            account = db.get_account(account_id)
+            if not account:
+                db.update_publish_job_step(job_id, "init", "failed", "账号已被从系统删除")
+                db.add_task_log(task_id, f"❌ 账号 ID {account_id} 在数据库中未找到，跳过发布。")
+                fail_count += 1
+                continue
+                
+            nickname = account["nickname"]
+            
+            if account.get("status") != "active":
+                db.update_publish_job_step(job_id, "init", "failed", "登录 Cookies 已过期或失效")
+                db.add_task_log(task_id, f"❌ 账号【{nickname}】: 检测到数据库中 Cookies 已标记为失效，自动跳过发布！")
+                fail_count += 1
+                continue
+                
+            db.update_publish_job_step(job_id, "init", "running")
+            db.add_task_log(task_id, f"🎬 【账号: {nickname}】发布任务已挂起，正在启动隔离浏览器...")
+            
+            # Trigger Playwright publish execution
+            success, error_msg = await browser_manager.publish_video(
+                account_id=account_id,
+                video_path=video_path,
+                title=title,
+                task_id=task_id,
+                settings=settings_dict
+            )
+            
+            if success:
+                db.update_publish_job_step(job_id, "completed", "completed")
+                success_count += 1
+            else:
+                db.update_publish_job(job_id, "failed", error_msg)
+                fail_count += 1
+                
+            # Dynamic gap delay between posts to prevent anti-bot alarms (Gaussian random distribution)
+            if account_id != account_ids[-1]:
+                import random
+                delay = int(random.gauss(120, 20))
+                delay = max(45, delay)  # Ensure a safe hard floor of 45 seconds
+                db.add_task_log(task_id, f"⏳ 正在模拟人工账号切换与准备工作，等待 {delay} 秒后自动启动下一账号分发...")
+                await asyncio.sleep(delay)
             
     # Clean up local video file and cover image file
     try:
@@ -231,7 +313,8 @@ async def check_account_status(account_id: int):
         "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
         "viewport": {"width": 1280, "height": 800},
         "locale": "zh-CN",
-        "timezone_id": "Asia/Shanghai"
+        "timezone_id": "Asia/Shanghai",
+        "permissions": ["geolocation"]
     }
     if proxy and proxy.get("server"):
         context_args["proxy"] = proxy
@@ -255,7 +338,7 @@ async def check_account_status(account_id: int):
             try:
                 context = await browser_manager.playwright.chromium.launch_persistent_context(
                     user_data_dir=profile_dir,
-                    headless=False,
+                    headless=True,
                     channel="chrome",
                     args=launch_args,
                     ignore_default_args=["--enable-automation"],
@@ -623,6 +706,19 @@ async def get_task_details(task_id: int):
     if not task:
         raise HTTPException(status_code=404, detail="发布任务未找到")
     return task
+
+@app.post("/api/tasks/submit-verification-code")
+async def submit_verification_code(payload: dict):
+    """Submits a verification code for a specific publish job."""
+    job_id = payload.get("job_id")
+    code = payload.get("code")
+    if not job_id or not code:
+        raise HTTPException(status_code=400, detail="参数错误：job_id 或 code 缺失")
+    
+    # Store verification code on browser manager
+    browser_manager.verification_codes[int(job_id)] = str(code).strip()
+    return {"success": True, "message": "验证码已成功提交给后台浏览器"}
+
 
 if __name__ == "__main__":
     import uvicorn

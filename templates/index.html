@@ -1476,6 +1476,46 @@
                                     <span style="font-size: 0.72rem; color: var(--text-muted)">说明：按照抖音规定，定时时间必须设在从当前起 <b>2 小时后</b> 到 <b>14 天内</b> 的区间内。</span>
                                 </div>
                             </div>
+
+                            <!-- Row 4.5: Distribute Mode Settings -->
+                            <div class="settings-row" style="margin-top: 0.75rem;">
+                                <div class="setting-item" style="grid-column: span 2;">
+                                    <span class="setting-label">⚡ 分发模式设置</span>
+                                    <div class="segmented-control">
+                                        <input type="radio" id="mode-sequential" name="publish-mode" value="sequential" checked onchange="toggleParallelSettings(this)">
+                                        <label for="mode-sequential">串行排队 (安全防封/推荐)</label>
+                                        <input type="radio" id="mode-parallel" name="publish-mode" value="parallel" onchange="toggleParallelSettings(this)">
+                                        <label for="mode-parallel">并行发布 (多账号同时发布)</label>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Parallel Concurrency Selector Panel -->
+                            <div class="collapsible-content" id="parallel-concurrency-panel">
+                                <div class="setting-item" style="margin-top: 0.5rem;">
+                                    <span class="setting-label" style="color: var(--secondary)">🚀 最大并行浏览器数量</span>
+                                    <select id="publish-concurrency" class="input-field" style="height: 38px; color: #fff; padding: 0.5rem; background-color: rgba(255,255,255,0.02); border: 1px solid var(--border-color); border-radius: 4px; width: 100%;">
+                                         <option value="2">2 个账户同时发布</option>
+                                         <option value="3" selected>3 个账户同时发布</option>
+                                         <option value="4">4 个账户同时发布</option>
+                                         <option value="5">5 个账户同时发布</option>
+                                    </select>
+                                    <span style="font-size: 0.72rem; color: var(--text-muted)">说明：并行发布会同时启动多个隔离浏览器执行发布。建议机器运行内存在 16G 以上，最大并行数建议设为 3 个。</span>
+                                </div>
+                            </div>
+
+                            <!-- Row 4.6: Browser Runtime Mode Settings (Headed vs Headless) -->
+                            <div class="settings-row" style="margin-top: 0.75rem;">
+                                <div class="setting-item" style="grid-column: span 2;">
+                                    <span class="setting-label">🖥️ 浏览器运行模式</span>
+                                    <div class="segmented-control">
+                                        <input type="radio" id="browser-headed" name="browser-mode" value="headed" checked>
+                                        <label for="browser-headed">有头模式 (显示浏览器界面，方便调试)</label>
+                                        <input type="radio" id="browser-headless" name="browser-mode" value="headless">
+                                        <label for="browser-headless">无头模式 (后台静默发布，更节省资源)</label>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
                         
                         <button type="submit" class="btn" style="width: fit-content; padding: 0.8rem 2.5rem; margin-top: 1rem;">
@@ -1635,6 +1675,30 @@
                 <img id="publish-verify-qr-img" style="display: block; max-width: 260px; max-height: 260px; border-radius: 8px; box-shadow: 0 5px 15px rgba(0,0,0,0.3);" alt="安全验证二维码">
             </div>
             <div class="qr-status-msg" style="text-align: center; color: var(--secondary); font-size: 0.82rem; font-weight: 500;">📱 手机端扫码完成后，后台将自动识别并继续视频分发</div>
+        </div>
+    </div>
+
+    <!-- Security verification SMS/CAPTCHA Popup Modal -->
+    <div class="modal" id="publish-sms-modal">
+        <div class="modal-card" style="max-width: 420px;">
+            <div class="modal-header">
+                <h3 style="font-family: 'Outfit', sans-serif; font-size: 1.2rem; color: var(--warning)">🔑 抖音安全验证码验证</h3>
+                <button class="modal-close" onclick="closeSMSVerificationModal()">&times;</button>
+            </div>
+            <p style="font-size: 0.85rem; color: var(--text-muted); text-align: center; line-height: 1.4; margin-bottom: 1rem;">请在下方输入收到的手机验证码，或根据验证码图片提示完成输入：</p>
+            
+            <div class="qr-placeholder" style="display: flex; aspect-ratio: auto; padding: 1rem 0; background: rgba(0,0,0,0.15); border-radius: 12px; align-items: center; justify-content: center; margin-bottom: 1rem;">
+                <img id="publish-sms-img" style="display: block; max-width: 100%; max-height: 200px; border-radius: 8px; box-shadow: 0 5px 15px rgba(0,0,0,0.3);" alt="安全验证截图">
+            </div>
+            
+            <div class="setting-item" style="margin-bottom: 1rem;">
+                <span class="setting-label">📩 请输入短信或图形验证码</span>
+                <div style="display: flex; gap: 0.5rem;">
+                    <input type="text" id="publish-sms-input" class="input-field" placeholder="请输入6位验证码或图片字符" style="height: 38px; text-align: center; font-size: 1.1rem; letter-spacing: 0.2rem; font-weight: 600;">
+                    <button type="button" class="btn" id="btn-submit-sms-code" onclick="submitSMSVerificationCode()" style="height: 38px; background: var(--secondary); border: none; font-weight: 600; padding: 0 1.25rem;">确认提交</button>
+                </div>
+            </div>
+            <div class="qr-status-msg" style="text-align: center; color: var(--text-muted); font-size: 0.75rem;">提交后，后台的无头浏览器将自动填入并点击确认</div>
         </div>
     </div>
 
@@ -2313,6 +2377,15 @@
             }
         }
 
+        function toggleParallelSettings(radio) {
+            const panel = document.getElementById('parallel-concurrency-panel');
+            if (radio.value === 'parallel') {
+                panel.classList.add('expanded');
+            } else {
+                panel.classList.remove('expanded');
+            }
+        }
+
         // AI Configuration JS Logics
         function handleAIProviderChange(type) {
             if (type === 'opt') {
@@ -2486,7 +2559,10 @@
                 visibility: document.querySelector('input[name="visibility"]:checked').value,
                 save_permission: document.querySelector('input[name="save-permission"]:checked').value,
                 publish_time_type: document.querySelector('input[name="publish-time-type"]:checked').value,
-                scheduled_time: document.getElementById('publish-scheduled-time').value
+                scheduled_time: document.getElementById('publish-scheduled-time').value,
+                publish_mode: document.querySelector('input[name="publish-mode"]:checked').value,
+                publish_concurrency: parseInt(document.getElementById('publish-concurrency').value, 10),
+                headless: document.querySelector('input[name="browser-mode"]:checked').value === 'headless'
             };
 
             // Form validation for Scheduled Publish
@@ -2543,42 +2619,89 @@
                     alert("🎉 批量发布任务挂载成功！视频分发已在后台默默排队执行。");
                     // Reset publish Form
                     selectedFile = null;
-                    document.getElementById('file-info').style.display = 'none';
-                    document.getElementById('btn-video-ai-analyze').style.display = 'none';
-                    document.getElementById('publish-work-title').value = '';
-                    document.getElementById('publish-title').value = '';
-                    document.getElementById('publish-collection').value = '';
-                    document.getElementById('publish-declaration').value = 'none';
-                    document.getElementById('publish-location').value = '';
-                    document.getElementById('publish-sync').checked = false;
-                    document.getElementById('vis-public').checked = true;
-                    document.getElementById('save-allow').checked = true;
-                    document.getElementById('time-immediate').checked = true;
-                    document.getElementById('publish-scheduled-time').value = '';
-                    document.getElementById('scheduled-time-panel').classList.remove('expanded');
                     
-                    document.getElementById('cover-image-input').value = '';
-                    document.getElementById('cover-preview-img').style.display = 'none';
-                    document.getElementById('cover-preview-img').src = '';
-                    document.getElementById('cover-placeholder').style.display = 'block';
+                    const fileInfo = document.getElementById('file-info');
+                    if (fileInfo) fileInfo.style.display = 'none';
                     
-                    document.getElementById('title-char-count').innerText = '0/30';
-                    document.getElementById('desc-char-count').innerText = '0/1000';
+                    const btnAnalyze = document.getElementById('btn-video-ai-analyze');
+                    if (btnAnalyze) btnAnalyze.style.display = 'none';
                     
-                    document.querySelector('.dropzone-icon').style.color = 'var(--text-muted)';
+                    const publishWorkTitle = document.getElementById('publish-work-title');
+                    if (publishWorkTitle) publishWorkTitle.value = '';
+                    
+                    const publishTitle = document.getElementById('publish-title');
+                    if (publishTitle) publishTitle.value = '';
+                    
+                    const publishCollection = document.getElementById('publish-collection');
+                    if (publishCollection) publishCollection.value = '';
+                    
+                    const publishDeclaration = document.getElementById('publish-declaration');
+                    if (publishDeclaration) publishDeclaration.value = 'none';
+                    
+                    const publishLocation = document.getElementById('publish-location');
+                    if (publishLocation) publishLocation.value = '';
+                    
+                    const publishSync = document.getElementById('publish-sync');
+                    if (publishSync) publishSync.checked = false;
+                    
+                    const visPublic = document.getElementById('vis-public');
+                    if (visPublic) visPublic.checked = true;
+                    
+                    const saveAllow = document.getElementById('save-allow');
+                    if (saveAllow) saveAllow.checked = true;
+                    
+                    const timeImmediate = document.getElementById('time-immediate');
+                    if (timeImmediate) timeImmediate.checked = true;
+                    
+                    const publishScheduledTime = document.getElementById('publish-scheduled-time');
+                    if (publishScheduledTime) publishScheduledTime.value = '';
+                    
+                    const scheduledTimePanel = document.getElementById('scheduled-time-panel');
+                    if (scheduledTimePanel) scheduledTimePanel.classList.remove('expanded');
+                    
+                    const modeSequential = document.getElementById('mode-sequential');
+                    if (modeSequential) modeSequential.checked = true;
+                    
+                    const publishConcurrency = document.getElementById('publish-concurrency');
+                    if (concurrency) publishConcurrency.value = '3';
+                    
+                    const parallelConcurrencyPanel = document.getElementById('parallel-concurrency-panel');
+                    if (parallelConcurrencyPanel) parallelConcurrencyPanel.classList.remove('expanded');
+                    
+                    const browserHeaded = document.getElementById('browser-headed');
+                    if (browserHeaded) browserHeaded.checked = true;
+                    
+                    const coverImageInput = document.getElementById('cover-image-input');
+                    if (coverImageInput) coverImageInput.value = '';
+                    
+                    resetCoverSelections();
+                    
+                    const titleCharCount = document.getElementById('title-char-count');
+                    if (titleCharCount) titleCharCount.innerText = '0/30';
+                    
+                    const descCharCount = document.getElementById('desc-char-count');
+                    if (descCharCount) descCharCount.innerText = '0/1000';
+                    
+                    const dropzoneIcon = document.querySelector('.dropzone-icon');
+                    if (dropzoneIcon) dropzoneIcon.style.color = 'var(--text-muted)';
+                    
                     document.querySelectorAll('input[name="select-account"]').forEach(cb => cb.checked = false);
                     
                     // Direct to Logs panel
                     const logsNavBtn = document.querySelectorAll('.nav-btn')[2];
-                    switchPanel('logs', logsNavBtn);
+                    if (logsNavBtn) {
+                        switchPanel('logs', logsNavBtn);
+                    }
                 } else {
                     alert("批量分发失败: " + data.detail);
                 }
             } catch (e) {
                 alert("提交任务网络故障: " + e.message);
             } finally {
-                submitBtn.innerText = originalBtnText;
-                submitBtn.disabled = false;
+                if (submitBtn) {
+                    submitBtn.innerText = originalBtnText;
+                    submitBtn.disabled = false;
+                }
             }
         }
 
@@ -2642,6 +2765,9 @@
                     if (job.status === 'waiting_verification') {
                         jobBadge = `<span style="color: var(--warning); cursor: pointer; animation: pulseText 1s infinite alternate; font-weight: 600;" onclick="event.stopPropagation(); openVerificationModal('${job.error_msg}')">🔑 待扫码验证 (点击)</span>`;
                     }
+                    if (job.status === 'waiting_verification_sms') {
+                        jobBadge = `<span style="color: var(--warning); cursor: pointer; animation: pulseText 1s infinite alternate; font-weight: 600;" onclick="event.stopPropagation(); openSMSVerificationModal(${job.id}, '${job.error_msg}')">🔑 待输入验证 (点击)</span>`;
+                    }
                     return `<span style="font-size: 0.8rem; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05); padding: 0.2rem 0.5rem; border-radius: 6px; display: inline-flex; gap: 0.4rem; align-items: center;">${accountName}: ${jobBadge}</span>`;
                 }).join(' ');
 
@@ -2665,6 +2791,10 @@
                     }
                     if (job.status === 'waiting_verification') {
                         statusLabelText = '🔑 安全校验：待手机扫码验证中';
+                        statusColor = 'var(--warning)';
+                    }
+                    if (job.status === 'waiting_verification_sms') {
+                        statusLabelText = '🔑 安全校验：待输入验证码中';
                         statusColor = 'var(--warning)';
                     }
 
@@ -2771,6 +2901,58 @@
 
         function closeVerificationModal() {
             document.getElementById('publish-verify-modal').style.display = 'none';
+        }
+
+        let activeVerificationJobId = null;
+
+        function openSMSVerificationModal(jobId, base64Img) {
+            activeVerificationJobId = jobId;
+            document.getElementById('publish-sms-img').src = base64Img;
+            document.getElementById('publish-sms-input').value = '';
+            document.getElementById('publish-sms-modal').style.display = 'flex';
+        }
+        
+        function closeSMSVerificationModal() {
+            document.getElementById('publish-sms-modal').style.display = 'none';
+            activeVerificationJobId = null;
+        }
+        
+        async function submitSMSVerificationCode() {
+            const codeInput = document.getElementById('publish-sms-input');
+            const code = codeInput.value.trim();
+            if (!code) {
+                alert("请输入验证码！");
+                return;
+            }
+            if (!activeVerificationJobId) {
+                alert("无待验证的作业对象");
+                return;
+            }
+            
+            const btn = document.getElementById('btn-submit-sms-code');
+            const originalText = btn.innerText;
+            btn.innerText = '提交中...';
+            btn.disabled = true;
+            
+            try {
+                const response = await fetch('/api/tasks/submit-verification-code', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ job_id: activeVerificationJobId, code: code })
+                });
+                const data = await response.json();
+                if (response.ok && data.success) {
+                    alert("🎉 验证码已提交！请关注监控日志，浏览器正在自动填充并校验。");
+                    closeSMSVerificationModal();
+                } else {
+                    alert("提交验证码失败: " + (data.detail || '未知错误'));
+                }
+            } catch (e) {
+                alert("提交失败，网络错误: " + e.message);
+            } finally {
+                btn.innerText = originalText;
+                btn.disabled = false;
+            }
         }
         async function optimizeTextWithAI() {
             const titleEl = document.getElementById("publish-title");

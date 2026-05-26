@@ -7,7 +7,7 @@ import math
 import random
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
-from patchright.async_api import async_playwright, Browser, BrowserContext, Page
+from playwright.async_api import async_playwright, Browser, BrowserContext, Page
 import db
 
 # Setup logging
@@ -28,6 +28,7 @@ class DouyinBrowserManager:
         # Keeps active login sessions in-memory: {session_id: {"browser": ..., "context": ..., "page": ..., "proxy": ...}}
         self.active_sessions: Dict[str, Dict[str, Any]] = {}
         self.playwright = None
+        self.verification_codes: Dict[int, str] = {}
 
     def _calculate_bezier_point(self, p0: Tuple[float, float], p1: Tuple[float, float], p2: Tuple[float, float], p3: Tuple[float, float], t: float) -> Tuple[float, float]:
         """Calculates a coordinate point on a cubic Bezier curve at parameter t."""
@@ -125,7 +126,8 @@ class DouyinBrowserManager:
             "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
             "viewport": {"width": 1280, "height": 800},
             "locale": "zh-CN",
-            "timezone_id": "Asia/Shanghai"
+            "timezone_id": "Asia/Shanghai",
+            "permissions": ["geolocation"]
         }
         if proxy and proxy.get("server"):
             context_args["proxy"] = proxy
@@ -140,6 +142,32 @@ class DouyinBrowserManager:
             **context_args
         )
         await context.add_init_script(path=str(STEALTH_JS_PATH))
+        # Override geolocation API to block Chrome geolocation permission prompts
+        await context.add_init_script("""
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition = function(success, error, options) {
+                    if (error) {
+                        setTimeout(() => {
+                            error({
+                                code: 1,
+                                message: "User denied Geolocation"
+                            });
+                        }, 10);
+                    }
+                };
+                navigator.geolocation.watchPosition = function(success, error, options) {
+                    if (error) {
+                        setTimeout(() => {
+                            error({
+                                code: 1,
+                                message: "User denied Geolocation"
+                            });
+                        }, 10);
+                    }
+                    return 1;
+                };
+            }
+        """)
         page = context.pages[0] if context.pages else await context.new_page()
         
         # Save session references
@@ -274,14 +302,21 @@ class DouyinBrowserManager:
             has_session = any(c["name"] in ["sessionid", "sessionid_ss"] for c in cookies)
             
             if has_session:
-                logger.info(f"Session {session_id} logged in successfully! Extracting user info...")
+                logger.info(f"Session {session_id} logged in successfully! Navigating to Creator Portal...")
+                
+                # Navigate to Creator Portal to ensure we are on creator.douyin.com domain where the profile API is valid
+                try:
+                    await page.goto("https://creator.douyin.com/creator-micro/content/upload", timeout=25000, wait_until="domcontentloaded")
+                    await asyncio.sleep(2.5) # Let cookies and session settle
+                except Exception as nav_ex:
+                    logger.warning(f"Failed to navigate to Creator Portal during user extraction: {nav_ex}")
                 
                 # Fetch profile info inside the browser page context to bypass signature controls
                 user_info = None
                 try:
                     user_info = await page.evaluate("""async () => {
                         try {
-                            const resp = await fetch('/aweme/v1/web/user/profile/self/');
+                            const resp = await fetch('/web/api/media/user/info/');
                             const data = await resp.json();
                             if (data && data.user) {
                                 return {
@@ -311,15 +346,19 @@ class DouyinBrowserManager:
                     # Scrape DOM to get nickname & avatar
                     logger.info("API fetch user profile failed, falling back to DOM scraping...")
                     try:
-                        # Search for avatar image in header
-                        avatar_el = page.locator('header img[class*="avatar"], header img[src*="avatar"]').first
+                        # Search for avatar image globally
+                        avatar_el = page.locator('img[class*="avatar"], img[src*="avatar"]').first
                         if await avatar_el.count() > 0:
                             avatar = await avatar_el.get_attribute("src") or ""
                             
-                        # Search for nickname
-                        nickname_el = page.locator('span[class*="nickname"], a[href*="user"] span, div[class*="name"]').first
+                        # Search for nickname using specific selectors to avoid sidebar menu collision
+                        nickname_el = page.locator('[class*="nickname"], [class*="user-name"], [class*="user_name"]').first
                         if await nickname_el.count() > 0:
                             nickname = await nickname_el.inner_text()
+                            
+                        # If scraped nickname is too long or contains menu indicators (including "我的"), use default
+                        if not nickname or nickname == "我的" or any(indicator in nickname for indicator in ["作品", "合集", "数据", "首页", "我的", "导航", "通知", "私信", "投稿", "抖音", "账户"]):
+                            nickname = "抖音账户"
                     except Exception as ex:
                         logger.error(f"DOM scraping user details failed: {ex}")
                         
@@ -667,7 +706,8 @@ class DouyinBrowserManager:
                 "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
                 "viewport": {"width": 1280, "height": 800},
                 "locale": "zh-CN",
-                "timezone_id": "Asia/Shanghai"
+                "timezone_id": "Asia/Shanghai",
+                "permissions": ["geolocation"]
             }
             if proxy and proxy.get("server"):
                 context_args["proxy"] = proxy
@@ -693,7 +733,7 @@ class DouyinBrowserManager:
                 try:
                     context = await self.playwright.chromium.launch_persistent_context(
                         user_data_dir=profile_dir,
-                        headless=False,
+                        headless=settings.get("headless", False) if settings else False,
                         channel="chrome",
                         args=launch_args,
                         ignore_default_args=["--enable-automation"],
@@ -711,6 +751,32 @@ class DouyinBrowserManager:
                 raise Exception("个人数据目录已被锁定，请确保没有其他发布或健康检测任务正在运行。")
                 
             await context.add_init_script(path=str(STEALTH_JS_PATH))
+            # Override geolocation API to block Chrome geolocation permission prompts
+            await context.add_init_script("""
+                if (navigator.geolocation) {
+                    navigator.geolocation.getCurrentPosition = function(success, error, options) {
+                        if (error) {
+                            setTimeout(() => {
+                                error({
+                                    code: 1,
+                                    message: "User denied Geolocation"
+                                });
+                            }, 10);
+                        }
+                    };
+                    navigator.geolocation.watchPosition = function(success, error, options) {
+                        if (error) {
+                            setTimeout(() => {
+                                error({
+                                    code: 1,
+                                    message: "User denied Geolocation"
+                                });
+                            }, 10);
+                        }
+                        return 1;
+                    };
+                }
+            """)
             page = context.pages[0] if context.pages else await context.new_page()
             
             # Load account cookies via storage_state injection
@@ -1182,81 +1248,159 @@ class DouyinBrowserManager:
                     break
                     
             if verification_triggered:
-                db.add_task_log(task_id, f"⚠️ 账号【{nickname}】: 触发安全发布验证！正在切换为二维码验证模式...")
-                
-                # Set step to verifying
-                if job_id:
-                    db.update_publish_job_step(job_id, "verifying")
-                    
-                # Click "使用原设备扫码" to show the QR code
-                clicked_qr_mode = False
-                for selector in ['text=使用原设备扫码', 'div:has-text("使用原设备扫码")', 'span:has-text("使用原设备扫码")', 'a:has-text("使用原设备扫码")']:
+                # Detect if it's SMS code input verification
+                is_sms = False
+                for sms_indicator in ['text=接收短信验证码', 'input[placeholder*="验证码"]', 'input[placeholder*="短信"]']:
                     try:
-                        el = page.locator(selector).first
+                        el = page.locator(sms_indicator).first
                         if await el.count() > 0 and await el.is_visible():
-                            await self._click_humanlike(page, el)
-                            clicked_qr_mode = True
-                            logger.info(f"Clicked QR verification mode selector: {selector}")
+                            is_sms = True
                             break
                     except Exception:
-                        continue
-                        
-                if clicked_qr_mode:
-                    await asyncio.sleep(2.5)
+                        pass
+                
+                # Expose verification state
+                if is_sms:
+                    db.add_task_log(task_id, f"⚠️ 账号【{nickname}】: 触发短信验证码校验！正在切换为验证码输入模式...")
                     
-                    # Capture screenshot of the QR verification modal dialog
+                    # Set step to verifying sms
+                    if job_id:
+                        db.update_publish_job_step(job_id, "verifying")
+                        
+                    # Auto click send button if visible
+                    for send_sel in ['text=发送验证码', 'text=获取验证码', 'text=获取', 'button:has-text("发送")', 'button:has-text("获取")']:
+                        try:
+                            btn = page.locator(send_sel).first
+                            if await btn.count() > 0 and await btn.is_visible() and await btn.is_enabled():
+                                await self._click_humanlike(page, btn)
+                                db.add_task_log(task_id, f"账号【{nickname}】: 已自动点击发送验证码。")
+                                break
+                        except Exception:
+                            pass
+                    
+                    await asyncio.sleep(2)
+                    
+                    # Capture screenshot of the verification modal dialog
                     screenshot_bytes = None
                     for selector in ['div.dy-modal', 'div[class*="modal"]', 'div[class*="dialog"]', '.portal-container']:
                         try:
                             loc = page.locator(selector).last
-                            if await loc.count() > 0 and await loc.is_visible() and "扫码" in await loc.inner_text():
+                            if await loc.count() > 0 and await loc.is_visible() and ("短信" in await loc.inner_text() or "验证" in await loc.inner_text()):
                                 screenshot_bytes = await loc.screenshot(timeout=5000)
                                 break
                         except Exception:
                             continue
                             
                     if not screenshot_bytes:
-                        # Fallback: take viewport clip containing standard modal coordinates
-                        logger.warning("Could not find dialog modal container for screenshot, using fallback clip.")
                         screenshot_bytes = await page.screenshot(clip={"x": 420, "y": 170, "width": 440, "height": 460})
                         
-                    # Save to DB so frontend can fetch and render it
-                    base64_qr = f"data:image/png;base64,{base64.b64encode(screenshot_bytes).decode('utf-8')}"
+                    base64_img = f"data:image/png;base64,{base64.b64encode(screenshot_bytes).decode('utf-8')}"
                     
                     if job_id:
-                        db.update_publish_job_step(job_id, "verifying", "waiting_verification", base64_qr)
-                        db.add_task_log(task_id, f"账号【{nickname}】: 🔑 二维码获取成功！请前往控制台“发布日志监控”面板，点击该账号闪烁的【🔑 待验证】按钮扫码！")
+                        db.update_publish_job_step(job_id, "verifying", "waiting_verification_sms", base64_img)
+                        db.add_task_log(task_id, f"账号【{nickname}】: 🔑 验证码输入框获取成功！请前往控制台“发布日志监控”面板，点击该账号闪烁的【🔑 待验证】按钮输入验证码！")
                     else:
-                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 二维码获取成功，但因内部参数缺失无法渲染至前端大盘！")
-                        
-                    # Poll and wait up to 120s for scanning confirmation
-                    is_verified = False
-                    for sec in range(60): # 120s total polling
-                        await asyncio.sleep(2)
-                        
-                        # Verify successful scan (popup disappeared or creator center homepage redirected)
-                        current_url = page.url
-                        modal_active = await page.locator('text=接收短信验证码').is_visible() or \
-                                       await page.locator('text=安全验证').is_visible() or \
-                                       await page.locator('text=使用原设备扫码').is_visible() or \
-                                       await page.locator('text=当前手机号').is_visible()
-                                       
-                        if "manage" in current_url or not modal_active:
-                            is_verified = True
-                            break
-                            
-                    if is_verified:
-                        if job_id:
-                            # Revert back to running status, next step is publishing final details
-                            db.update_publish_job_step(job_id, "editing", "running")
-                        db.add_task_log(task_id, f"账号【{nickname}】: 🎉 手机端扫码安全校验通过！正在进行最终视频入库...")
-                        await asyncio.sleep(6)
-                    else:
-                        db.add_task_log(task_id, f"账号【{nickname}】: ❌ 安全验证超时，用户未能在 120 秒内进行扫码确认，发布取消！")
-                        return False, "安全验证超时，用户未能在 120 秒内扫码确认。"
+                        db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 验证码获取成功，但因参数缺失无法显示在前端大盘！")
                 else:
-                    db.add_task_log(task_id, f"账号【{nickname}】: ❌ 无法切换为二维码验证模式，发布终止。")
-                    return False, "安全验证模式切换失败，无法显示二维码。"
+                    db.add_task_log(task_id, f"⚠️ 账号【{nickname}】: 触发安全发布验证！正在切换为二维码验证模式...")
+                    
+                    # Set step to verifying
+                    if job_id:
+                        db.update_publish_job_step(job_id, "verifying")
+                        
+                    # Click "使用原设备扫码" to show the QR code
+                    clicked_qr_mode = False
+                    for selector in ['text=使用原设备扫码', 'div:has-text("使用原设备扫码")', 'span:has-text("使用原设备扫码")', 'a:has-text("使用原设备扫码")']:
+                        try:
+                            el = page.locator(selector).first
+                            if await el.count() > 0 and await el.is_visible():
+                                await self._click_humanlike(page, el)
+                                clicked_qr_mode = True
+                                logger.info(f"Clicked QR verification mode selector: {selector}")
+                                break
+                        except Exception:
+                            continue
+                            
+                    if clicked_qr_mode:
+                        await asyncio.sleep(2.5)
+                        
+                        # Capture screenshot of the QR verification modal dialog
+                        screenshot_bytes = None
+                        for selector in ['div.dy-modal', 'div[class*="modal"]', 'div[class*="dialog"]', '.portal-container']:
+                            try:
+                                loc = page.locator(selector).last
+                                if await loc.count() > 0 and await loc.is_visible() and "扫码" in await loc.inner_text():
+                                    screenshot_bytes = await loc.screenshot(timeout=5000)
+                                    break
+                            except Exception:
+                                continue
+                                
+                        if not screenshot_bytes:
+                            # Fallback: take viewport clip containing modal coordinates
+                            screenshot_bytes = await page.screenshot(clip={"x": 420, "y": 170, "width": 440, "height": 460})
+                            
+                        base64_qr = f"data:image/png;base64,{base64.b64encode(screenshot_bytes).decode('utf-8')}"
+                        
+                        if job_id:
+                            db.update_publish_job_step(job_id, "verifying", "waiting_verification", base64_qr)
+                            db.add_task_log(task_id, f"账号【{nickname}】: 🔑 二维码获取成功！请前往控制台“发布日志监控”面板，点击该账号闪烁的【🔑 待验证】按钮扫码！")
+                        else:
+                            db.add_task_log(task_id, f"账号【{nickname}】: ⚠️ 二维码获取成功，但因内部参数缺失无法渲染至前端大盘！")
+                    else:
+                        db.add_task_log(task_id, f"账号【{nickname}】: ❌ 无法切换为二维码验证模式，发布终止。")
+                        return False, "安全验证模式切换失败，无法显示二维码。"
+                
+                # Poll and wait up to 120s for scanning confirmation or SMS code entry
+                is_verified = False
+                for sec in range(60): # 120s total polling
+                    await asyncio.sleep(2)
+                    
+                    # Check if a code was submitted via API
+                    if job_id in self.verification_codes:
+                        code = self.verification_codes.pop(job_id)
+                        db.add_task_log(task_id, f"账号【{nickname}】: 收到用户提交的验证码：{code}，正在自动输入并验证...")
+                        try:
+                            # Find input field and type code
+                            for input_sel in ['input[placeholder*="验证码"]', 'input[placeholder*="短信"]', 'input[type="text"]']:
+                                field = page.locator(input_sel).first
+                                if await field.count() > 0 and await field.is_visible():
+                                    await field.fill("")
+                                    await field.type(code, delay=100)
+                                    break
+                            
+                            await asyncio.sleep(1)
+                            
+                            # Click confirm button
+                            for confirm_sel in ['text=确定', 'text=提交', 'button:has-text("确定")', 'button:has-text("提交")']:
+                                btn = page.locator(confirm_sel).first
+                                if await btn.count() > 0 and await btn.is_visible():
+                                    await self._click_humanlike(page, btn)
+                                    break
+                                    
+                            db.add_task_log(task_id, f"账号【{nickname}】: 验证码已输入并提交，正在等待校验结果...")
+                        except Exception as ve:
+                            db.add_task_log(task_id, f"⚠️ 账号【{nickname}】: 自动填入验证码失败: {ve}")
+                            
+                    # Verify successful scan/submit (popup disappeared or creator center homepage redirected)
+                    current_url = page.url
+                    modal_active = await page.locator('text=接收短信验证码').is_visible() or \
+                                   await page.locator('text=安全验证').is_visible() or \
+                                   await page.locator('text=使用原设备扫码').is_visible() or \
+                                   await page.locator('text=当前手机号').is_visible() or \
+                                   await page.locator('input[placeholder*="验证码"]').is_visible()
+                                   
+                    if "manage" in current_url or not modal_active:
+                        is_verified = True
+                        break
+                        
+                if is_verified:
+                    if job_id:
+                        db.update_publish_job_step(job_id, "editing", "running")
+                    db.add_task_log(task_id, f"账号【{nickname}】: 🎉 安全校验已通过！正在进行最终视频入库...")
+                    await asyncio.sleep(6)
+                else:
+                    db.add_task_log(task_id, f"账号【{nickname}】: ❌ 安全验证超时，用户未能在 120 秒内进行扫码或短信校验，发布取消！")
+                    return False, "安全验证超时，用户未能在 120 秒内完成校验。"
             else:
                 db.add_task_log(task_id, f"账号【{nickname}】: 无需安全验证，视频进入直接入库排队...")
                 await asyncio.sleep(8) # Wait for processing as usual
